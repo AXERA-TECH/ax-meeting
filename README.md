@@ -68,6 +68,8 @@ http://10.126.35.46:8095/
 
 1. 选择会议音频（WAV / FLAC / OGG / MP3，最大 200MB）。
 2. 说话人数量默认「自动」，也可以手动指定 2–5 人。
+   - 示例按钮会直接在服务端建任务，不需要下载再上传。
+   - 上传自己的文件时会显示上传进度百分比。
 3. 点击「开始分析」。
 4. 分析过程中，转写会实时出现；说话人分离完成后自动按 speaker 重排。
 5. 完成后点「查看纪要」切换到「会议纪要」Tab（同页，不跳转），支持复制 / 导出 Markdown。
@@ -111,6 +113,7 @@ https://10.126.35.46:8096/
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | POST | `/api/meetings` | 上传音频，`file` + `num_speakers`，返回 `job_id` |
+| POST | `/api/meetings/from-sample` | 用内置示例直接建任务（不经浏览器上传） |
 | GET | `/api/meetings/{job_id}` | 查询任务状态/结果 |
 | GET | `/api/meetings/{job_id}/transcript` | 获取转写 |
 | GET | `/api/meetings/{job_id}/summary` | 获取纪要 |

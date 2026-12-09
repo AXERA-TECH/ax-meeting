@@ -9,6 +9,7 @@ os.environ.setdefault("NUMEXPR_NUM_THREADS", "4")
 import json
 import logging
 import os
+import shutil
 import time
 import uuid
 
@@ -39,6 +40,7 @@ manager = JobManager()
 UPLOAD_DIR = os.path.join(settings.data_dir, "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 ALLOWED = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".webm"}
+SAMPLE_FILES = {"meeting_2spk.wav", "meeting_3spk.wav", "meeting_5min.wav"}
 MAX_DURATION = 3 * 3600
 
 
@@ -91,6 +93,25 @@ async def create_meeting(file: UploadFile = File(...), num_speakers: int = Form(
         "duration": round(duration, 2),
         "num_speakers": n,
     }
+
+
+@app.post("/api/meetings/from-sample")
+async def create_meeting_from_sample(sample: str = Form(...), num_speakers: int = Form(2)):
+    """Create a job directly from a bundled sample; no browser download/upload."""
+    if sample not in SAMPLE_FILES:
+        raise HTTPException(400, "unknown sample")
+    src = os.path.join(SAMPLES_DIR, sample)
+    if not os.path.isfile(src):
+        raise HTTPException(404, "sample not found")
+    job_id = uuid.uuid4().hex
+    path = os.path.join(UPLOAD_DIR, f"{job_id}{os.path.splitext(sample)[1]}")
+    shutil.copyfile(src, path)
+    n = None if num_speakers <= 0 else num_speakers
+    jid = manager.create(path, n, sample)
+    info = sf.info(path)
+    duration = info.frames / info.samplerate if info.samplerate else 0.0
+    logger.info("meeting sample job %s created: %s (%.2fs, speakers=%s)", jid, sample, duration, n)
+    return {"job_id": jid, "filename": sample, "duration": round(duration, 2), "num_speakers": n}
 
 
 @app.get("/api/meetings/{job_id}")

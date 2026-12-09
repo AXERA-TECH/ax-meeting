@@ -297,25 +297,79 @@ async function health() {
   }
 }
 
-async function useSample(url, speakers) {
+async function startSampleJob(sample, speakers) {
+  if (pollTimer) clearTimeout(pollTimer);
+  lastPartialKey = "";
+  transcriptRendered = false;
+  renderedAsrCount = 0;
+  lastSummary = "";
+  lastSummaryResult = null;
+  summaryBadge.hidden = true;
+  summaryMeta.textContent = "分析完成后生成";
+  summaryInfo.innerHTML = "";
+  summaryBody.innerHTML = `<div class="empty small"><p>完成分析后在这里查看会议纪要。</p></div>`;
+  copySummaryBtn.disabled = true;
+  exportSummaryBtn.disabled = true;
+  startBtn.disabled = true;
+  summaryBtn.disabled = true;
+  summaryBtn.onclick = null;
+  exportBtn.disabled = true;
+  transcriptEl.innerHTML = `<div class="empty"><p>正在加载示例并启动分析…</p></div>`;
+  transcriptMeta.textContent = "启动中…";
+  metaEl.innerHTML = "";
+  if (speakers) numSpeakers.value = speakers;
+  setStage("upload", 2, "准备示例音频");
+
+  const form = new FormData();
+  form.append("sample", sample);
+  form.append("num_speakers", numSpeakers.value);
   try {
-    const r = await fetch(url);
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const blob = await r.blob();
-    const name = url.split("/").pop();
-    selectedFile = new File([blob], name, { type: "audio/wav" });
-    fileName.textContent = `${name} · ${(selectedFile.size / 1024 / 1024).toFixed(1)} MB`;
-    if (speakers) numSpeakers.value = speakers;
-    startBtn.disabled = false;
-    toast(`已加载示例：${name}`);
+    const r = await fetch("/api/meetings/from-sample", { method: "POST", body: form });
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      throw new Error(err.detail || `HTTP ${r.status}`);
+    }
+    const d = await r.json();
+    currentJobId = d.job_id;
+    currentDuration = d.duration || 0;
+    toast(`已启动示例：${d.filename} · ${fmtDuration(d.duration)}`);
+    setStage("asr", 8, "ASR 排队中");
+    poll();
   } catch (e) {
-    toast(`示例加载失败：${e.message}`, true);
+    toast(`示例启动失败：${e.message}`, true);
+    startBtn.disabled = !selectedFile;
+    progressText.textContent = "启动失败";
   }
 }
 
 document.querySelectorAll("[data-sample]").forEach((btn) => {
-  btn.addEventListener("click", () => useSample(btn.dataset.sample, btn.dataset.speakers));
+  btn.addEventListener("click", () => {
+    const sample = btn.dataset.sample.split("/").pop();
+    startSampleJob(sample, btn.dataset.speakers);
+  });
 });
+
+function uploadMeeting(form) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/meetings");
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) {
+        const pct = Math.round((e.loaded / e.total) * 100);
+        progressFill.style.width = pct + "%";
+        progressText.textContent = `上传中 ${pct}%`;
+      }
+    };
+    xhr.onload = () => {
+      let data = {};
+      try { data = JSON.parse(xhr.responseText || "{}"); } catch (e) { /* ignore */ }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+      else reject(new Error(data.detail || `HTTP ${xhr.status}`));
+    };
+    xhr.onerror = () => reject(new Error("网络错误"));
+    xhr.send(form);
+  });
+}
 
 fileInput.addEventListener("change", () => {
   selectedFile = fileInput.files && fileInput.files[0];
@@ -359,12 +413,7 @@ startBtn.addEventListener("click", async () => {
   form.append("num_speakers", numSpeakers.value);
 
   try {
-    const r = await fetch("/api/meetings", { method: "POST", body: form });
-    if (!r.ok) {
-      const err = await r.json().catch(() => ({}));
-      throw new Error(err.detail || `HTTP ${r.status}`);
-    }
-    const d = await r.json();
+    const d = await uploadMeeting(form);
     currentJobId = d.job_id;
     currentDuration = d.duration || 0;
     toast(`已提交：${d.filename} · ${fmtDuration(d.duration)}`);
