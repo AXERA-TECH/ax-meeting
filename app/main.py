@@ -15,6 +15,7 @@ import requests
 import soundfile as sf
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import settings
@@ -160,4 +161,13 @@ def config():
 
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
+SAMPLES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "data")
+@app.get("/samples/{filename}")
+def sample(filename: str):
+    path = os.path.join(SAMPLES_DIR, filename)
+    if not os.path.isfile(path):
+        raise HTTPException(404, "sample not found")
+    return FileResponse(path, filename=filename)
+
+
 app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")

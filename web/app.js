@@ -246,6 +246,26 @@ fileInput.addEventListener("change", () => {
   }
 });
 
+
+async function useSample(url) {
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const blob = await r.blob();
+    const name = url.split("/").pop();
+    selectedFile = new File([blob], name, { type: "audio/wav" });
+    fileName.textContent = `${name} · ${(selectedFile.size / 1024 / 1024).toFixed(1)} MB`;
+    startBtn.disabled = false;
+    toast(`已加载示例：${name}`);
+  } catch (e) {
+    toast(`示例加载失败：${e.message}`, true);
+  }
+}
+
+document.querySelectorAll("[data-sample]").forEach((btn) => {
+  btn.addEventListener("click", () => useSample(btn.dataset.sample));
+});
+
 startBtn.addEventListener("click", async () => {
   if (!selectedFile) {
     toast("请先选择音频文件", true);

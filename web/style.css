@@ -366,3 +366,22 @@ select {
 .summary strong { color: #ffffff; font-weight: 700; }
 .summary code { padding: 1px 4px; border-radius: 4px; background: rgba(255,255,255,.08); font-size: 11px; }
 .summary br { display: block; content: ""; margin-top: 4px; }
+
+.samples {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px 8px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.samples .link {
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: rgba(255,255,255,.05);
+  border: 1px solid var(--hair);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+.samples .link:hover { color: var(--weft); border-color: var(--weft); }
