@@ -1,0 +1,22 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+@dataclass(frozen=True)
+class Settings:
+    asr_base: str = os.getenv("AX_ASR_BASE", "http://10.126.9.246:18081")
+    llm_base: str = os.getenv("AX_LLM_BASE", "http://10.126.9.246:18080")
+    manager_base: str = os.getenv("AX_MANAGER_BASE", "http://10.126.9.246:18090")
+    asr_model: str = os.getenv("AX_ASR_MODEL", "qwen3-asr-1.7b")
+    llm_model: str = os.getenv("AX_LLM_MODEL", "qwen3.5-4b")
+    sample_rate: int = int(os.getenv("AX_SAMPLE_RATE", "16000"))
+    chunk_seconds: float = float(os.getenv("AX_ASR_CHUNK_SECONDS", "15"))
+    max_upload_mb: int = int(os.getenv("AX_MAX_UPLOAD_MB", "200"))
+    data_dir: str = os.getenv("AX_MEETING_DATA_DIR", os.path.join(_PROJECT_ROOT, "data"))
+
+
+settings = Settings()

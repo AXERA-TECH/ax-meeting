@@ -1,0 +1,75 @@
+# AX Meeting 开发记录
+
+## 2026-12-09
+
+### 目标
+
+客户评估「AI 会议系统」场景。方案：
+
+```text
+Qwen3-ASR-1.7B（板端 NPU）
+  + CPU 说话人区分（Silero/webrtcvad + Resemblyzer + 聚类）
+  + Qwen3.5-4B 纪要（板端 NPU）
+```
+
+ASR 和 4B 同时常驻，不做模型切换。
+
+### 已完成
+
+- [x] 项目骨架：FastAPI + 原生 Web UI
+- [x] 音频加载 / 重采样 / 分块
+- [x] Qwen3-ASR-1.7B 客户端（`/v1/chat/completions` + `input_audio`）
+- [x] CPU 说话人区分（webrtcvad + Resemblyzer + AgglomerativeClustering）
+- [x] ASR / speaker 时间对齐 + 合并
+- [x] Qwen3.5-4B 纪要（支持长文本 map-reduce）
+- [x] 任务队列 + 进度查询 API
+- [x] 会议 UI：上传、说话人标签、纪要、导出/复制
+- [x] 2 说话人测试音频 + 端到端验证
+
+### 实测
+
+测试音频：34s，2 说话人（中文 + 英文）。
+
+| 阶段 | 耗时 |
+|---|---:|
+| ASR | 2.96s |
+| 说话人区分 | 0.86s |
+| 纪要 | 3.00s |
+| **总计** | **5.97s** |
+
+结果：2 位说话人，转写 + 结构化纪要正常。
+
+### 踩坑记录
+
+1. **PyTorch 线程爆炸**：uvicorn 里 Resemblyzer 默认用满 128 核，diarization 卡住。
+   - 处理：`OMP_NUM_THREADS=4`、`torch.set_num_threads(4)`、`torch.set_num_interop_threads(1)`。
+2. **自动说话人数量不可靠**：silhouette / eigen-gap 在 2 说话人样本上分别估成 5 / 1。
+   - 处理：UI 改为手动选择 2–5 人；自动估计暂不开放。
+3. **ASR 分块边界**：5s 固定分块会切断词语、混合相邻说话人。
+   - 处理：Demo 用 5s；后续改 VAD 分段。
+4. **CPU 与 NPU 并行**：ASR 在板端、diarization 在宿主 CPU，可并行；两个 NPU 模型常驻 CMM 9.68 GiB。
+
+### 下一步
+
+- [ ] VAD 分段 ASR
+- [ ] MOSS adapter
+- [ ] 实时录音 / 流式字幕
+- [ ] 长音频（30/60 分钟）压测
+
+### 5 分钟长音频测试
+
+测试音频：310.7s（5.18 min），2 说话人，2 人。
+
+| 阶段 | 耗时 |
+|---|---:|
+| ASR（63 个 5s chunk） | 27.33s |
+| 说话人区分 | 2.53s |
+| 纪要 | 6.15s |
+| **总计** | **33.51s** |
+
+结果：2 位说话人，19 段转写，UNKNOWN 0 段。
+
+### 修复
+
+- ASR chunk 落在 diarization 间隙时，改为继承最近说话人，避免 `UNKNOWN`。
+- 说话人数量改为手动选择 2–5 人；自动估计在 Resemblyzer 上不稳定，暂不开放。

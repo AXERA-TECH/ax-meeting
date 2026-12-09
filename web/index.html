@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AX Meeting · 端侧 AI 会议纪要</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="logo">AM</div>
+  <div class="title">
+    <h1>AX Meeting</h1>
+    <small>Qwen3-ASR-1.7B · CPU 说话人区分 · Qwen3.5-4B 纪要</small>
+  </div>
+  <div class="header-status">
+    <span class="chip" id="asrChip"><i class="dot"></i>ASR</span>
+    <span class="chip" id="llmChip"><i class="dot"></i>4B</span>
+    <span class="status-text" id="statusText">检查服务…</span>
+  </div>
+</header>
+
+<section class="pipeline" aria-label="Pipeline">
+  <div class="pipe-heading"><b>处理流程</b><small>上传 → 转写 → 说话人 → 对齐 → 纪要</small></div>
+  <div class="pipe-row">
+    <div class="node" id="nodeUpload"><b>上传</b><span>upload</span></div>
+    <div class="wire" id="wire1"><i></i><em></em></div>
+    <div class="node" id="nodeAsr"><b>ASR</b><span>qwen3-asr</span></div>
+    <div class="wire" id="wire2"><i></i><em></em></div>
+    <div class="node" id="nodeSpk"><b>说话人</b><span>diarization</span></div>
+    <div class="wire" id="wire3"><i></i><em></em></div>
+    <div class="node" id="nodeAlign"><b>对齐</b><span>align</span></div>
+    <div class="wire" id="wire4"><i></i><em></em></div>
+    <div class="node" id="nodeSummary"><b>纪要</b><span>summary</span></div>
+  </div>
+</section>
+
+<div class="layout">
+  <section class="panel transcript-panel">
+    <div class="panel-head">
+      <div><b>会议转写</b><small id="transcriptMeta">等待上传</small></div>
+      <div class="actions">
+        <button id="exportBtn" class="ghost" disabled>导出</button>
+        <button id="clearBtn" class="ghost">清空</button>
+      </div>
+    </div>
+    <div class="transcript" id="transcript">
+      <div class="empty">
+        <div class="empty-logo">AM</div>
+        <p>上传一段会议音频，生成带说话人标签的转写和会议纪要。</p>
+        <p class="hint">支持 WAV / FLAC / OGG / MP3，单文件最大 200MB。</p>
+      </div>
+    </div>
+    <div class="composer">
+      <label class="file-label" for="fileInput">
+        <input id="fileInput" type="file" accept="audio/*,.wav,.flac,.ogg,.mp3,.m4a,.aac,.webm">
+        <span id="fileName">选择音频文件…</span>
+      </label>
+      <select id="numSpeakers" title="说话人数量">
+        <option value="2">2 人</option>
+        <option value="3">3 人</option>
+        <option value="4">4 人</option>
+        <option value="5">5 人</option>
+      </select>
+      <button id="startBtn" class="primary" disabled>开始分析</button>
+    </div>
+    <div class="progress-row">
+      <div class="progress"><i id="progressFill"></i></div>
+      <span id="progressText">就绪</span>
+    </div>
+  </section>
+
+  <aside class="panel summary-panel">
+    <div class="panel-head">
+      <div><b>会议纪要</b><small id="summaryMeta">分析完成后生成</small></div>
+      <div class="actions"><button id="copyBtn" class="ghost" disabled>复制</button></div>
+    </div>
+    <div class="summary" id="summary">
+      <div class="empty small">
+        <p>纪要会包含：</p>
+        <ul>
+          <li>会议摘要</li>
+          <li>行动项</li>
+          <li>待确认问题</li>
+        </ul>
+      </div>
+    </div>
+    <div class="meta" id="meta"></div>
+  </aside>
+</div>
+
+<div id="toast" class="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

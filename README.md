@@ -1,0 +1,120 @@
+# AX Meeting
+
+端侧 AI 会议纪要：**Qwen3-ASR-1.7B（AX8860 NPU）+ CPU 说话人区分 + Qwen3.5-4B 纪要**。
+
+上传一段会议音频，生成：
+
+- 带说话人标签和时间戳的转写
+- 结构化会议纪要（摘要 / 行动项 / 待确认）
+
+## 架构
+
+```text
+浏览器（会议 UI）
+  │ HTTP / WebSocket
+  ▼
+AX Meeting 后端（FastAPI）
+  ├─ 音频加载 / 重采样 / 分段
+  ├─ ASR：Qwen3-ASR-1.7B（AX8860，18081）
+  ├─ 说话人区分：Resemblyzer + 聚类（CPU）
+  ├─ 对齐：ASR 时间段 × speaker 时间段
+  └─ 纪要：Qwen3.5-4B（AX8860，18080）
+```
+
+两个 NPU 模型同时常驻：Qwen3-ASR-1.7B + Qwen3.5-4B，实测 CMM 约 **9.68 GiB**，不需要切换模型。
+
+## 快速开始
+
+### 1. 安装
+
+```bash
+cd /home/qtang/workspace/ax-meeting
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -U pip
+
+# CPU 版 torch（Resemblyzer 依赖）
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements.txt
+```
+
+### 2. 确认板端服务
+
+- Qwen3-ASR-1.7B：`http://10.126.9.246:18081`
+- Qwen3.5-4B：`http://10.126.9.246:18080`
+
+两个模型都通过 `ax-model-manager` 常驻启动，不需要 `/switch-to`。
+
+### 3. 启动
+
+```bash
+cd /home/qtang/workspace/ax-meeting
+source .venv/bin/activate
+OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 \
+AX_ASR_CHUNK_SECONDS=5 \
+uvicorn app.main:app --host 0.0.0.0 --port 8095
+```
+
+打开：
+
+```text
+http://10.126.35.46:8095/
+```
+
+## 使用
+
+1. 选择会议音频（WAV / FLAC / OGG / MP3，最大 200MB）。
+2. 选择说话人数量（2–5 人）。
+3. 点击「开始分析」。
+4. 左侧查看带说话人标签的转写，右侧查看纪要。
+5. 可导出转写 TXT、复制纪要。
+
+## API
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/meetings` | 上传音频，`file` + `num_speakers`，返回 `job_id` |
+| GET | `/api/meetings/{job_id}` | 查询任务状态/结果 |
+| GET | `/api/meetings/{job_id}/transcript` | 获取转写 |
+| GET | `/api/meetings/{job_id}/summary` | 获取纪要 |
+| GET | `/api/health` | 检查 ASR / LLM 服务 |
+| GET | `/api/config` | 当前配置 |
+
+示例：
+
+```bash
+curl -F file=@meeting.wav -F num_speakers=2 http://127.0.0.1:8095/api/meetings
+curl http://127.0.0.1:8095/api/meetings/<job_id>
+```
+
+## 配置
+
+环境变量：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `AX_ASR_BASE` | `http://10.126.9.246:18081` | Qwen3-ASR-1.7B 地址 |
+| `AX_LLM_BASE` | `http://10.126.9.246:18080` | Qwen3.5-4B 地址 |
+| `AX_ASR_CHUNK_SECONDS` | `15` | ASR 分块秒数；Demo 用 5s |
+| `AX_MAX_UPLOAD_MB` | `200` | 上传大小限制 |
+| `AX_MEETING_DATA_DIR` | `./data` | 上传/数据目录 |
+
+## 当前限制
+
+- ASR 使用固定长度分块，块边界可能切断词语；后续改为 VAD 分段。
+- 说话人数量需要手动指定（2–5）；自动估计在 Resemblyzer 上不稳定，暂不开放。
+- 说话人区分是 CPU Resemblyzer 方案，后续可替换为 MOSS-Transcribe-Diarize。
+- 仅支持上传音频，实时录音/字幕未实现。
+- 纪要为 Markdown 文本，暂未做 JSON 结构化解析。
+
+## 下一步
+
+- [ ] VAD 分段 ASR，改善说话人对齐和断句
+- [ ] MOSS-Transcribe-Diarize adapter（NPU）
+- [ ] 实时录音 / 流式字幕
+- [ ] 纪要导出 DOCX / PDF
+- [ ] 多用户 / 鉴权 / 任务持久化
+
+## 致谢
+
+UI 风格参考 [VoxWeft.axera](https://github.com/BUG1989/VoxWeft.axera)。

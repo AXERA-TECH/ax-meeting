@@ -1,0 +1,20 @@
+[project]
+name = "ax-meeting"
+version = "0.1.0"
+description = "On-device AI meeting assistant: Qwen3-ASR + CPU speaker diarization + Qwen3.5-4B summary"
+requires-python = ">=3.10"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "python-multipart>=0.0.9",
+  "numpy>=1.26",
+  "soundfile>=0.12",
+  "scipy>=1.11",
+  "requests>=2.31",
+  "resemblyzer>=0.1.4",
+  "webrtcvad>=2.0.10",
+  "scikit-learn>=1.4",
+]
+
+[tool.setuptools]
+packages = ["app"]
