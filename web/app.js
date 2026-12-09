@@ -10,6 +10,16 @@ const summaryBtn = $("summaryBtn");
 const transcriptEl = $("transcript");
 const transcriptMeta = $("transcriptMeta");
 const metaEl = $("meta");
+const tabTranscript = $("tabTranscript");
+const tabSummary = $("tabSummary");
+const viewTranscript = $("viewTranscript");
+const viewSummary = $("viewSummary");
+const summaryBody = $("summaryBody");
+const summaryMeta = $("summaryMeta");
+const summaryInfo = $("summaryInfo");
+const summaryBadge = $("summaryBadge");
+const copySummaryBtn = $("copySummaryBtn");
+const exportSummaryBtn = $("exportSummaryBtn");
 const progressFill = $("progressFill");
 const progressText = $("progressText");
 const statusText = $("statusText");
@@ -26,6 +36,8 @@ let lastResult = null;
 let lastPartialKey = "";
 let transcriptRendered = false;
 let renderedAsrCount = 0;
+let lastSummary = "";
+let lastSummaryResult = null;
 
 function toast(message, isError = false) {
   toastEl.textContent = message;
@@ -175,16 +187,72 @@ function renderMeta(result) {
     ${warnings}`;
 }
 
+function escapeHtml(text) {
+  return String(text || "").replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[ch]));
+}
+
+function renderMarkdownHtml(raw) {
+  if (!raw || !raw.trim()) return "<p>（空）</p>";
+  if (window.marked && window.DOMPurify) {
+    return DOMPurify.sanitize(marked.parse(raw));
+  }
+  return `<pre>${escapeHtml(raw)}</pre>`;
+}
+
+function switchTab(name) {
+  const summary = name === "summary";
+  tabTranscript.classList.toggle("active", !summary);
+  tabSummary.classList.toggle("active", summary);
+  viewTranscript.classList.toggle("active", !summary);
+  viewSummary.classList.toggle("active", summary);
+  if (summary) renderSummaryView();
+}
+
+function renderSummaryView() {
+  if (lastSummary) {
+    summaryBody.innerHTML = renderMarkdownHtml(lastSummary);
+    if (lastSummaryResult) {
+      const timings = lastSummaryResult.timings || {};
+      summaryMeta.textContent =
+        `时长 ${fmtDuration(lastSummaryResult.duration)} · ` +
+        `说话人 ${(lastSummaryResult.speakers || []).length} 人 · ` +
+        `纪要 ${(timings.summary || 0).toFixed(1)}s`;
+      const warnings = lastSummaryResult.warnings && lastSummaryResult.warnings.length
+        ? lastSummaryResult.warnings.map((w) => `<div class="warn">⚠ ${escapeHtml(w)}</div>`).join("")
+        : "";
+      summaryInfo.innerHTML = warnings;
+    }
+    copySummaryBtn.disabled = false;
+    exportSummaryBtn.disabled = false;
+  } else if (currentJobId) {
+    summaryBody.innerHTML = `<div class="empty small"><p>纪要生成中…</p></div>`;
+    summaryMeta.textContent = progressText.textContent;
+    copySummaryBtn.disabled = true;
+    exportSummaryBtn.disabled = true;
+  } else {
+    summaryBody.innerHTML = `<div class="empty small"><p>完成分析后在这里查看会议纪要。</p></div>`;
+    summaryMeta.textContent = "分析完成后生成";
+    copySummaryBtn.disabled = true;
+    exportSummaryBtn.disabled = true;
+  }
+}
+
 function enableSummary(jobId) {
   if (!jobId) return;
   summaryBtn.disabled = false;
-  summaryBtn.onclick = () => {
-    window.location.href = `summary.html?job_id=${encodeURIComponent(jobId)}`;
-  };
+  summaryBtn.onclick = () => switchTab("summary");
 }
 
 function renderPartial(job) {
   const partial = job.partial || {};
+  if (partial.summary && !lastSummary) {
+    lastSummary = partial.summary;
+    summaryBadge.hidden = false;
+    if (viewSummary.classList.contains("active")) renderSummaryView();
+  }
+  if (partial.summary || job.status === "done") enableSummary(job.id);
   if (partial.transcript) {
     if (!transcriptRendered) {
       renderTranscript(partial.transcript, currentDuration, true);
@@ -265,6 +333,14 @@ startBtn.addEventListener("click", async () => {
   lastPartialKey = "";
   transcriptRendered = false;
   renderedAsrCount = 0;
+  lastSummary = "";
+  lastSummaryResult = null;
+  summaryBadge.hidden = true;
+  summaryMeta.textContent = "分析完成后生成";
+  summaryInfo.innerHTML = "";
+  summaryBody.innerHTML = `<div class="empty small"><p>完成分析后在这里查看会议纪要。</p></div>`;
+  copySummaryBtn.disabled = true;
+  exportSummaryBtn.disabled = true;
   startBtn.disabled = true;
   summaryBtn.disabled = true;
   summaryBtn.onclick = null;
@@ -307,10 +383,14 @@ async function poll() {
     renderPartial(job);
     if (job.status === "done") {
       lastResult = job.result;
+      lastSummary = (job.result && job.result.summary) || "";
+      lastSummaryResult = job.result;
+      summaryBadge.hidden = false;
       renderTranscript(job.result.transcript, job.result.duration, true);
       transcriptRendered = true;
       renderMeta(job.result);
       enableSummary(job.id);
+      if (viewSummary.classList.contains("active")) renderSummaryView();
       toast("分析完成");
       startBtn.disabled = false;
       return;
@@ -354,11 +434,41 @@ clearBtn.addEventListener("click", () => {
   startBtn.disabled = true;
   summaryBtn.disabled = true;
   summaryBtn.onclick = null;
+  lastSummary = "";
+  lastSummaryResult = null;
+  summaryBadge.hidden = true;
+  summaryMeta.textContent = "分析完成后生成";
+  summaryInfo.innerHTML = "";
+  summaryBody.innerHTML = `<div class="empty small"><p>完成分析后在这里查看会议纪要。</p></div>`;
+  copySummaryBtn.disabled = true;
+  exportSummaryBtn.disabled = true;
   progressFill.style.width = "0%";
   progressText.textContent = "就绪";
   resetPipeline();
   emptyTranscript();
   metaEl.innerHTML = "";
+  switchTab("transcript");
+});
+
+tabTranscript.addEventListener("click", () => switchTab("transcript"));
+tabSummary.addEventListener("click", () => switchTab("summary"));
+
+copySummaryBtn.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(lastSummary);
+    toast("纪要已复制");
+  } catch (e) {
+    toast("复制失败，请手动选择文本", true);
+  }
+});
+
+exportSummaryBtn.addEventListener("click", () => {
+  const blob = new Blob([lastSummary], { type: "text/markdown;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "ax-meeting-summary.md";
+  a.click();
+  URL.revokeObjectURL(a.href);
 });
 
 emptyTranscript();

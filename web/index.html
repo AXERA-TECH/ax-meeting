@@ -36,51 +36,78 @@
 </section>
 
 <div class="layout">
-  <section class="panel transcript-panel">
-    <div class="panel-head">
-      <div><b>会议转写</b><small id="transcriptMeta">等待上传</small></div>
-      <div class="actions">
-        <button id="summaryBtn" class="primary" disabled>查看纪要 →</button>
-        <button id="exportBtn" class="ghost" disabled>导出</button>
-        <button id="clearBtn" class="ghost">清空</button>
+  <div class="tabs" role="tablist">
+    <button class="tab active" id="tabTranscript" role="tab">实时转写</button>
+    <button class="tab" id="tabSummary" role="tab">会议纪要 <span class="badge" id="summaryBadge" hidden>已生成</span></button>
+  </div>
+
+  <div class="view active" id="viewTranscript">
+    <section class="panel transcript-panel">
+      <div class="panel-head">
+        <div><b>会议转写</b><small id="transcriptMeta">等待上传</small></div>
+        <div class="actions">
+          <button id="summaryBtn" class="primary" disabled>查看纪要 →</button>
+          <button id="exportBtn" class="ghost" disabled>导出</button>
+          <button id="clearBtn" class="ghost">清空</button>
+        </div>
       </div>
-    </div>
-    <div class="transcript" id="transcript">
-      <div class="empty">
-        <div class="empty-logo">AM</div>
-        <p>上传一段会议音频，实时查看转写，分析完成后生成会议纪要。</p>
-        <p class="hint">支持 WAV / FLAC / OGG / MP3，单文件最大 200MB。</p>
+      <div class="transcript" id="transcript">
+        <div class="empty">
+          <div class="empty-logo">AM</div>
+          <p>上传一段会议音频，实时查看转写，分析完成后生成会议纪要。</p>
+          <p class="hint">支持 WAV / FLAC / OGG / MP3，单文件最大 200MB。</p>
+        </div>
       </div>
-    </div>
-    <div class="composer">
-      <label class="file-label" for="fileInput">
-        <input id="fileInput" type="file" accept="audio/*,.wav,.flac,.ogg,.mp3,.m4a,.aac,.webm">
-        <span id="fileName">选择音频文件…</span>
-      </label>
-      <select id="numSpeakers" title="说话人数量（默认自动识别）">
-        <option value="0" selected>自动</option>
-        <option value="2">2 人</option>
-        <option value="3">3 人</option>
-        <option value="4">4 人</option>
-        <option value="5">5 人</option>
-      </select>
-      <button id="startBtn" class="primary" disabled>开始分析</button>
-    </div>
-    <div class="samples">
-      <span>示例音频：</span>
-      <button type="button" class="link" data-sample="/samples/meeting_2spk.wav">34s / 2 人</button>
-      <button type="button" class="link" data-sample="/samples/meeting_3spk.wav">56s / 3 人</button>
-      <button type="button" class="link" data-sample="/samples/meeting_5min.wav">5min / 2 人</button>
-    </div>
-    <div class="progress-row">
-      <div class="progress"><i id="progressFill"></i></div>
-      <span id="progressText">就绪</span>
-    </div>
-    <div class="meta" id="meta"></div>
-  </section>
+      <div class="composer">
+        <label class="file-label" for="fileInput">
+          <input id="fileInput" type="file" accept="audio/*,.wav,.flac,.ogg,.mp3,.m4a,.aac,.webm">
+          <span id="fileName">选择音频文件…</span>
+        </label>
+        <select id="numSpeakers" title="说话人数量（默认自动识别）">
+          <option value="0" selected>自动</option>
+          <option value="2">2 人</option>
+          <option value="3">3 人</option>
+          <option value="4">4 人</option>
+          <option value="5">5 人</option>
+        </select>
+        <button id="startBtn" class="primary" disabled>开始分析</button>
+      </div>
+      <div class="samples">
+        <span>示例音频：</span>
+        <button type="button" class="link" data-sample="/samples/meeting_2spk.wav">34s / 2 人</button>
+        <button type="button" class="link" data-sample="/samples/meeting_3spk.wav">56s / 3 人</button>
+        <button type="button" class="link" data-sample="/samples/meeting_5min.wav">5min / 2 人</button>
+      </div>
+      <div class="progress-row">
+        <div class="progress"><i id="progressFill"></i></div>
+        <span id="progressText">就绪</span>
+      </div>
+      <div class="meta" id="meta"></div>
+    </section>
+  </div>
+
+  <div class="view" id="viewSummary">
+    <section class="panel summary-panel">
+      <div class="panel-head">
+        <div><b>会议纪要</b><small id="summaryMeta">分析完成后生成</small></div>
+        <div class="actions">
+          <button id="copySummaryBtn" class="ghost" disabled>复制</button>
+          <button id="exportSummaryBtn" class="ghost" disabled>导出 Markdown</button>
+        </div>
+      </div>
+      <div class="summary markdown-body" id="summaryBody">
+        <div class="empty small">
+          <p>完成分析后在这里查看会议纪要。</p>
+        </div>
+      </div>
+      <div class="meta" id="summaryInfo"></div>
+    </section>
+  </div>
 </div>
 
 <div id="toast" class="toast"></div>
+<script src="vendor/marked.min.js"></script>
+<script src="vendor/purify.min.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
