@@ -121,3 +121,20 @@ ASR 和 4B 同时常驻，不做模型切换。
   - 34s / 2 人音频，partial 每 2s 一段，transcript 2 speakers，summary + done 正常。
   - HTTP 和 HTTPS 两条链路都通过。
 - 未测项：浏览器真实麦克风（当前环境无浏览器），需要在客户侧用 Chrome/Edge 验证。
+
+### 实时会议 VAD 门控（修复静音幻觉）
+
+问题：点击开始录音后不说话，ASR 仍然输出文本。原因是每 2s chunk 不管有没有语音都送 Qwen3-ASR，模型在静音/噪声上会幻觉。
+
+修复：
+
+- `LiveSession` 增加 `webrtcvad.Vad(2)` 门控；
+- 每个 chunk 计算 30ms 语音帧比例、语音秒数、RMS；
+- 低于 `AX_LIVE_VAD_THRESHOLD`（默认 0.15）、少于 `AX_LIVE_MIN_SPEECH_SECONDS`（0.3s）或 RMS < `AX_LIVE_MIN_RMS`（0.0005）时跳过 ASR。
+
+测试：
+
+| 音频 | 结果 |
+|---|---|
+| 5s 静音 + 5s 语音 + 5s 静音 | partial 只在 4–10s，0–4s / 10–15s 无输出 |
+| 5s 纯静音 | 0 个 partial，0 段转写，summary 为空提示 |

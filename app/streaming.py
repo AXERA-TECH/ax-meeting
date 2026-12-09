@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from typing import Awaitable, Callable
 
 import numpy as np
+import webrtcvad
 from math import gcd
 from scipy.signal import resample_poly
 
@@ -69,6 +71,10 @@ class LiveSession:
         )
         self.sr = settings.sample_rate
         self.client_sr = int(sample_rate or self.sr)
+        self.vad = webrtcvad.Vad(2)
+        self.vad_threshold = float(os.environ.get("AX_LIVE_VAD_THRESHOLD", "0.15"))
+        self.min_speech_seconds = float(os.environ.get("AX_LIVE_MIN_SPEECH_SECONDS", "0.3"))
+        self.min_rms = float(os.environ.get("AX_LIVE_MIN_RMS", "0.0005"))
         self.buffer = AudioBuffer(self.sr)
         self.processed = 0
         self.last_diarize = 0.0
@@ -104,11 +110,35 @@ class LiveSession:
         if final and self.buffer.size > self.processed:
             await self._transcribe_chunk(self.buffer.size - self.processed)
 
+    def _speech_stats(self, chunk: np.ndarray) -> tuple[float, float]:
+        """Return (speech_frame_ratio, speech_seconds) using webrtcvad."""
+        pcm16 = (np.clip(chunk, -1.0, 1.0) * 32767.0).astype(np.int16)
+        frame_len = int(0.03 * self.sr)  # 30 ms
+        if len(pcm16) < frame_len:
+            return 0.0, 0.0
+        frames = 0
+        speech_frames = 0
+        for start in range(0, len(pcm16) - frame_len + 1, frame_len):
+            frames += 1
+            if self.vad.is_speech(pcm16[start : start + frame_len].tobytes(), self.sr):
+                speech_frames += 1
+        ratio = speech_frames / max(1, frames)
+        return ratio, speech_frames * frame_len / self.sr
+
     async def _transcribe_chunk(self, n_samples: int) -> None:
         chunk = self.buffer.view(self.processed, self.processed + n_samples).copy()
         start = self.processed / self.sr
         end = (self.processed + n_samples) / self.sr
         self.processed += n_samples
+
+        # VAD gate: do not send silence/noise to the ASR model.  Without this,
+        # Qwen3-ASR can hallucinate text on a quiet room.
+        rms = float(np.sqrt(np.mean(chunk * chunk))) if chunk.size else 0.0
+        speech_ratio, speech_seconds = self._speech_stats(chunk)
+        if (rms < self.min_rms or speech_ratio < self.vad_threshold
+                or speech_seconds < self.min_speech_seconds):
+            return
+
         text = await asyncio.to_thread(self.asr.transcribe_chunk, chunk, self.sr)
         if text:
             segment = {"start": start, "end": end, "text": text}

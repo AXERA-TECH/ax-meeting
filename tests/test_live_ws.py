@@ -12,7 +12,8 @@ import websockets
 
 async def main() -> None:
     uri = sys.argv[1] if len(sys.argv) > 1 else "ws://127.0.0.1:8095/ws/meeting"
-    audio, sr = sf.read("tests/data/meeting_2spk.wav", dtype="int16")
+    path = sys.argv[2] if len(sys.argv) > 2 else "tests/data/meeting_2spk.wav"
+    audio, sr = sf.read(path, dtype="int16")
     assert sr == 16000, sr
     frame = 8000  # 0.5 s
 

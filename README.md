@@ -94,6 +94,7 @@ https://10.126.35.46:8096/
 浏览器麦克风
   → AudioWorklet（16kHz PCM16）
   → WebSocket /ws/meeting
+  → 服务端 VAD 门控（静音/噪声不送 ASR）
   → 2s 分块 Qwen3-ASR-1.7B
   → partial 事件（实时字幕）
   → 每 15s Resemblyzer 说话人分离
@@ -131,6 +132,9 @@ curl http://127.0.0.1:8095/api/meetings/<job_id>
 | `AX_LLM_BASE` | `http://10.126.9.246:18080` | Qwen3.5-4B 地址 |
 | `AX_ASR_CHUNK_SECONDS` | `15` | ASR 分块秒数；Demo 用 5s |
 | `AX_DIARIZATION_DISTANCE_THRESHOLD` | `0.35` | 自动说话人聚类的余弦距离阈值 |
+| `AX_LIVE_VAD_THRESHOLD` | `0.15` | 实时会议 VAD 语音帧比例阈值 |
+| `AX_LIVE_MIN_SPEECH_SECONDS` | `0.3` | 实时会议每个 chunk 最少语音秒数 |
+| `AX_LIVE_MIN_RMS` | `0.0005` | 实时会议最低 RMS，过滤静音 |
 | `AX_MAX_UPLOAD_MB` | `200` | 上传大小限制 |
 | `AX_MEETING_DATA_DIR` | `./data` | 上传/数据目录 |
 
