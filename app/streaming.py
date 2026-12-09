@@ -58,12 +58,14 @@ class LiveSession:
                  num_speakers: int | None = None,
                  chunk_seconds: float | None = None,
                  diarize_interval: float | None = None,
-                 sample_rate: int = 16000):
+                 sample_rate: int = 16000,
+                 moss=None):
         self.asr = asr
         self.diarizer = diarizer
         self.llm = llm
         self._send = send
         self.num_speakers = num_speakers
+        self.moss = moss
         self.chunk_seconds = chunk_seconds or float(
             __import__("os").environ.get("AX_LIVE_CHUNK_SECONDS", "2")
         )
@@ -173,7 +175,34 @@ class LiveSession:
 
     async def stop(self) -> None:
         await self._process_ready_chunks(final=True)
-        await self.diarize()
+
+        use_moss = (
+            self.moss is not None
+            and self.moss.available()
+            and self.buffer.duration <= settings.moss_max_seconds
+        )
+        if use_moss:
+            audio = self.buffer.view(0, self.buffer.size).copy()
+            moss_segments = await asyncio.to_thread(
+                self.moss.transcribe, audio, self.sr
+            )
+            if moss_segments:
+                self.transcript = merge_turns(
+                    [seg.as_dict() for seg in moss_segments]
+                )
+                self.last_diarize = self.buffer.duration
+                speakers = sorted({turn["speaker"] for turn in self.transcript})
+                await self._emit({
+                    "type": "transcript",
+                    "segments": self.transcript,
+                    "speakers": speakers,
+                    "duration": self.buffer.duration,
+                })
+            else:
+                await self.diarize()
+        else:
+            await self.diarize()
+
         summary_started = time.time()
         self.summary = await asyncio.to_thread(self.llm.summarize, self.transcript)
         result = {

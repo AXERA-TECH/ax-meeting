@@ -171,3 +171,20 @@ ASR 和 4B 同时常驻，不做模型切换。
 - 启动时 `SpeakerDiarizer` 优先加载本地目录；本地不存在才回退 ModelScope。
 - 启动日志确认：`initiate model from .../models/campplus`，无下载。
 - `.bin` 不入 Git；新机器运行 `scripts/fetch-models.sh`。
+
+### MOSS 接入
+
+- 新增 `app/moss.py`：`MossClient` 调 `/v1/chat/completions`，音频 `input_audio`，固定 prompt。
+- 解析 `[start][S01]text[end]` 为 `{start, end, speaker, text}`。
+- Batch pipeline 优先 MOSS；不可用/超长回退 ASR+CAM++。
+- 实时会议：Qwen3-ASR 出实时字幕；结束时 MOSS 出最终带 speaker 的转写；4B 纪要。
+- 三模型常驻：MOSS 18085 + ASR 18081 + 4B 18080，CMM 13.79–15.07 GiB，无需切换。
+
+实测：
+
+| 场景 | 结果 |
+|---|---|
+| 3 人 56s | MOSS 4.44s，纪要 2.67s，总 7.19s，S01/S02/S03 正确 |
+| 2 人 5.18min | MOSS 30.15s，纪要 3.49s，总 33.70s，45 段 |
+| 实时 34s 结束 | 最终稿 5 段 2 speakers，纪要正常 |
+| 三模型并发 | MOSS 2.53s / ASR 2.45s / 4B 0.51s，全部成功 |

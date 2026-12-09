@@ -4,8 +4,8 @@
 
 上传一段会议音频，生成：
 
-- 实时转写：ASR 边识别边显示，类似钉钉/腾讯会议
-- 说话人自动识别 + 时间戳
+- 实时转写：Qwen3-ASR 边识别边显示，类似钉钉/腾讯会议
+- 最终转写：MOSS 一次输出「转写 + 说话人 + 时间戳」
 - 结构化会议纪要（摘要 / 行动项 / 待确认），同页 Tab 展示
 
 ## 架构
@@ -16,9 +16,8 @@
   ▼
 AX Meeting 后端（FastAPI）
   ├─ 音频加载 / 重采样 / 分段
-  ├─ ASR：Qwen3-ASR-1.7B（AX8860，18081）
-  ├─ 说话人区分：Resemblyzer + 聚类（CPU）
-  ├─ 对齐：ASR 时间段 × speaker 时间段
+  ├─ MOSS：转写 + 说话人 + 时间戳（AX8860，18085）
+  ├─ ASR：Qwen3-ASR-1.7B（AX8860，18081，实时字幕/回退）
   └─ 纪要：Qwen3.5-4B（AX8860，18080）
 ```
 
@@ -44,10 +43,11 @@ pip install -r requirements.txt
 
 ### 2. 确认板端服务
 
+- MOSS：`http://10.126.9.246:18085`（`sh run.sh -s 18085`）
 - Qwen3-ASR-1.7B：`http://10.126.9.246:18081`
 - Qwen3.5-4B：`http://10.126.9.246:18080`
 
-两个模型都通过 `ax-model-manager` 常驻启动，不需要 `/switch-to`。
+三个模型全部常驻，CMM 约 15 GiB，不需要 `/switch-to`。
 
 ### 3. 启动
 
@@ -136,6 +136,9 @@ curl http://127.0.0.1:8095/api/meetings/<job_id>
 |---|---|---|
 | `AX_ASR_BASE` | `http://10.126.9.246:18081` | Qwen3-ASR-1.7B 地址 |
 | `AX_LLM_BASE` | `http://10.126.9.246:18080` | Qwen3.5-4B 地址 |
+| `AX_MOSS_BASE` | `http://10.126.9.246:18085` | MOSS 转写/说话人服务 |
+| `AX_USE_MOSS` | `1` | 是否优先用 MOSS；0 则回退 ASR+CAM++ |
+| `AX_MOSS_MAX_SECONDS` | `540` | MOSS 单次上限，超过回退 ASR+CAM++ |
 | `AX_ASR_CHUNK_SECONDS` | `15` | ASR 分块秒数；Demo 用 5s |
 | `AX_LIVE_VAD_THRESHOLD` | `0.5` | 实时会议 Silero VAD 概率阈值 |
 | `AX_LIVE_SPEECH_RATIO` | `0.15` | 实时会议每个 chunk 的最低语音比例 |
@@ -146,10 +149,12 @@ curl http://127.0.0.1:8095/api/meetings/<job_id>
 
 ## 实测
 
-| 音频 | 时长 | ASR | 说话人 | 纪要 | 总计 |
-|---|---:|---:|---:|---:|---:|
-| 2 人（中/英） | 33.9s | 2.96s | 0.86s | 3.00s | **5.97s** |
-| 2 人（中/英） | 5.18min | 27.33s | 2.53s | 6.15s | **33.51s** |
+| 音频 | 时长 | MOSS | 纪要 | 总计 |
+|---|---:|---:|---:|---:|
+| 3 人（中/英/日） | 56.2s | 4.44s | 2.67s | **7.19s** |
+| 2 人（中/英） | 5.18min | 30.15s | 3.49s | **33.70s** |
+
+> 实时会议：Qwen3-ASR 出实时字幕，结束时 MOSS 出最终带 speaker 的转写，再由 4B 生成纪要。
 
 测试条件：ASR 5s 分块、Qwen3-ASR-1.7B 与 Qwen3.5-4B 同时常驻、宿主 CPU 跑 Resemblyzer。
 
@@ -159,7 +164,8 @@ curl http://127.0.0.1:8095/api/meetings/<job_id>
 ax-meeting/
 ├── app/
 │   ├── main.py          # FastAPI 入口 / API / WebSocket
-│   ├── streaming.py     # 实时会议会话（分块 ASR + 定期 diarization）
+│   ├── streaming.py     # 实时会议会话（实时 ASR + 结束 MOSS 最终稿）
+│   ├── moss.py          # MOSS 客户端 + 输出解析
 │   ├── pipeline.py      # ASR + diarization + align + summary
 │   ├── asr.py           # Qwen3-ASR 客户端
 │   ├── diarization.py   # Resemblyzer + 聚类

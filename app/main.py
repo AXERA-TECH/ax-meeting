@@ -208,6 +208,7 @@ async def meeting_stream(websocket: WebSocket):
                         chunk_seconds=float(os.environ.get("AX_LIVE_CHUNK_SECONDS", "2")),
                         diarize_interval=float(os.environ.get("AX_LIVE_DIARIZE_INTERVAL", "15")),
                         sample_rate=int(control.get("sample_rate") or 16000),
+                        moss=manager.pipeline.moss,
                     )
                     await websocket.send_json({"type": "ready"})
                 elif control.get("type") == "stop" and session:

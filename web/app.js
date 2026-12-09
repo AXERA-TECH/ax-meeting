@@ -180,10 +180,15 @@ function renderMeta(result) {
   const warnings = result.warnings && result.warnings.length
     ? result.warnings.map((w) => `<div class="warn">⚠ ${w}</div>`).join("")
     : "";
+  const timingParts = [];
+  if (timings.moss) timingParts.push(`<b>MOSS：</b>${timings.moss.toFixed(1)}s`);
+  if (timings.asr) timingParts.push(`<b>ASR：</b>${timings.asr.toFixed(1)}s`);
+  if (timings.diarization) timingParts.push(`<b>说话人：</b>${timings.diarization.toFixed(1)}s`);
+  timingParts.push(`<b>纪要：</b>${(timings.summary || 0).toFixed(1)}s`);
   metaEl.innerHTML = `
     <div><b>音频时长：</b>${fmtDuration(result.duration)}</div>
     <div><b>说话人：</b>${(result.speakers || []).join("、") || "—"}</div>
-    <div><b>ASR：</b>${(timings.asr || 0).toFixed(1)}s · <b>说话人：</b>${(timings.diarization || 0).toFixed(1)}s · <b>纪要：</b>${(timings.summary || 0).toFixed(1)}s</div>
+    <div>${timingParts.join(" · ")}</div>
     ${warnings}`;
 }
 

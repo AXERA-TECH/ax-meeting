@@ -8,7 +8,9 @@ from typing import Callable
 from .align import align_segments, merge_turns
 from .asr import Qwen3ASRClient
 from .audio import load_audio
+from .config import settings
 from .diarization import SpeakerDiarizer
+from .moss import MossClient
 from .summary import QwenLLMClient
 
 logger = logging.getLogger(__name__)
@@ -22,6 +24,7 @@ class MeetingPipeline:
         self.asr = Qwen3ASRClient()
         self.diarizer = SpeakerDiarizer()
         self.llm = QwenLLMClient()
+        self.moss = MossClient()
 
     def process(self, audio_path: str, num_speakers: int | None = None,
                 progress_cb: ProgressCB | None = None,
@@ -38,58 +41,97 @@ class MeetingPipeline:
         audio, sr = load_audio(audio_path)
         duration = len(audio) / sr
 
-        report("asr", 10, "ASR 转写中")
+        asr_segment_dicts: list[dict] = []
+        speaker_segment_dicts: list[dict] = []
+        transcript: list[dict] = []
+        speakers: list[str] = []
 
-        partial_asr: list[dict] = []
+        use_moss = (
+            settings.use_moss
+            and duration <= settings.moss_max_seconds
+            and self.moss.available()
+        )
 
-        def on_segment(segment) -> None:
-            partial_asr.append(segment.as_dict())
+        if use_moss:
+            report("moss", 20, "MOSS 转写 + 说话人分离")
+            t0 = time.time()
+            moss_segments = self.moss.transcribe(audio, sr)
+            timings["moss"] = round(time.time() - t0, 2)
+            if not moss_segments:
+                raise RuntimeError("MOSS 未返回转写结果")
+            transcript = merge_turns([seg.as_dict() for seg in moss_segments])
+            speakers = sorted({turn["speaker"] for turn in transcript})
+            asr_segment_dicts = [seg.as_dict() for seg in moss_segments]
+            speaker_segment_dicts = [
+                {"start": seg.start, "end": seg.end, "speaker": seg.speaker}
+                for seg in moss_segments
+            ]
             if partial_cb:
-                partial_cb({"asr_segments": list(partial_asr)})
+                partial_cb({"transcript": transcript, "speakers": speakers})
+        else:
+            if settings.use_moss and duration > settings.moss_max_seconds:
+                warnings.append(
+                    f"音频 {duration:.0f}s 超过 MOSS 单次上限 "
+                    f"{settings.moss_max_seconds:.0f}s，已回退 ASR+CAM++"
+                )
+            elif settings.use_moss:
+                warnings.append("MOSS 服务不可用，已回退 ASR+CAM++")
 
-        def run_asr():
-            t0 = time.time()
-            result = self.asr.transcribe(
-                audio,
-                sr,
-                lambda done, total: report("asr", 10 + int(done / total * 35), f"ASR {done}/{total}"),
-                on_segment=on_segment,
-            )
-            timings["asr"] = round(time.time() - t0, 2)
-            return result
+            report("asr", 10, "ASR 转写中")
+            partial_asr: list[dict] = []
 
-        def run_diarization():
-            t0 = time.time()
-            result = self.diarizer.diarize(audio, sr, num_speakers)
-            timings["diarization"] = round(time.time() - t0, 2)
-            return result
+            def on_segment(segment) -> None:
+                partial_asr.append(segment.as_dict())
+                if partial_cb:
+                    partial_cb({"asr_segments": list(partial_asr)})
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            future_asr = pool.submit(run_asr)
-            future_diar = pool.submit(run_diarization)
-            try:
-                asr_segments = future_asr.result()
-            except Exception as exc:
-                future_diar.cancel()
-                raise RuntimeError(f"ASR 失败：{exc}") from exc
-            report("diarization", 45, "说话人区分中")
-            try:
-                speaker_segments = future_diar.result()
-            except Exception as exc:
-                logger.exception("diarization failed")
-                warnings.append(f"说话人区分失败，已回退为单说话人：{exc}")
-                speaker_segments = []
+            def run_asr():
+                t0 = time.time()
+                result = self.asr.transcribe(
+                    audio,
+                    sr,
+                    lambda done, total: report(
+                        "asr", 10 + int(done / total * 35), f"ASR {done}/{total}"
+                    ),
+                    on_segment=on_segment,
+                )
+                timings["asr"] = round(time.time() - t0, 2)
+                return result
 
-        if not speaker_segments:
-            speaker_segments = [type("S", (), {
-                "start": 0.0, "end": duration, "speaker": "SPEAKER_00"
-            })()]
+            def run_diarization():
+                t0 = time.time()
+                result = self.diarizer.diarize(audio, sr, num_speakers)
+                timings["diarization"] = round(time.time() - t0, 2)
+                return result
 
-        report("align", 65, "对齐转写与说话人")
-        transcript = merge_turns(align_segments(asr_segments, speaker_segments))
-        speakers = sorted({turn["speaker"] for turn in transcript})
-        if partial_cb:
-            partial_cb({"transcript": transcript, "speakers": speakers})
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                future_asr = pool.submit(run_asr)
+                future_diar = pool.submit(run_diarization)
+                try:
+                    asr_segments = future_asr.result()
+                except Exception as exc:
+                    future_diar.cancel()
+                    raise RuntimeError(f"ASR 失败：{exc}") from exc
+                report("diarization", 45, "说话人区分中")
+                try:
+                    speaker_segments = future_diar.result()
+                except Exception as exc:
+                    logger.exception("diarization failed")
+                    warnings.append(f"说话人区分失败，已回退为单说话人：{exc}")
+                    speaker_segments = []
+
+            if not speaker_segments:
+                speaker_segments = [type("S", (), {
+                    "start": 0.0, "end": duration, "speaker": "SPEAKER_00"
+                })()]
+
+            report("align", 65, "对齐转写与说话人")
+            transcript = merge_turns(align_segments(asr_segments, speaker_segments))
+            speakers = sorted({turn["speaker"] for turn in transcript})
+            asr_segment_dicts = [seg.as_dict() for seg in asr_segments]
+            speaker_segment_dicts = [seg.as_dict() for seg in speaker_segments]
+            if partial_cb:
+                partial_cb({"transcript": transcript, "speakers": speakers})
 
         report("summary", 72, "生成会议纪要")
         t0 = time.time()
@@ -105,8 +147,8 @@ class MeetingPipeline:
         return {
             "duration": round(duration, 2),
             "sample_rate": sr,
-            "asr_segments": [seg.as_dict() for seg in asr_segments],
-            "speaker_segments": [seg.as_dict() for seg in speaker_segments],
+            "asr_segments": asr_segment_dicts,
+            "speaker_segments": speaker_segment_dicts,
             "transcript": transcript,
             "speakers": speakers,
             "summary": summary,
