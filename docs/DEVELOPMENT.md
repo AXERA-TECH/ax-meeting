@@ -24,7 +24,8 @@ ASR 和 4B 同时常驻，不做模型切换。
 - [x] ASR / speaker 时间对齐 + 合并
 - [x] Qwen3.5-4B 纪要（支持长文本 map-reduce）
 - [x] 任务队列 + 进度查询 API
-- [x] 会议 UI：上传、说话人标签、纪要、导出/复制
+- [x] 会议 UI：上传、实时转写、说话人标签、导出/复制
+- [x] 独立纪要页（marked + DOMPurify 渲染 Markdown）
 - [x] 2 说话人测试音频 + 端到端验证
 
 ### 实测
@@ -86,3 +87,10 @@ ASR 和 4B 同时常驻，不做模型切换。
 
 方法：Resemblyzer embedding → 余弦距离层次聚类（`distance_threshold=0.35`）。
 阈值可通过 `AX_DIARIZATION_DISTANCE_THRESHOLD` 调整。
+
+### 实时转写 / 独立纪要页
+
+- 后端在 ASR 每 chunk 完成后通过 `partial.asr_segments` 增量更新。
+- 前端 500ms 轮询，边识别边追加转写；说话人分离完成后用 `partial.transcript` 重排为 speaker 视图。
+- 纪要独立页面 `summary.html`，用本地 vendored `marked` + `DOMPurify` 渲染 Markdown。
+- 实测 34s / 2 人：0.7s 出第一段 ASR，约每 0.4s 增加一段；3.1s 完成 speaker 重排；7.0s 纪要完成。

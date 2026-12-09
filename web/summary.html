@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>会议纪要 · AX Meeting</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="summary-page">
+<header>
+  <div class="logo">AM</div>
+  <div class="title">
+    <h1>会议纪要</h1>
+    <small>AX Meeting · Qwen3.5-4B 生成</small>
+  </div>
+  <div class="header-status">
+    <a class="summary-back" href="/">← 返回转写</a>
+  </div>
+</header>
+
+<main class="summary-layout">
+  <div class="summary-toolbar">
+    <div><b>会议纪要</b><small id="meta">加载中…</small></div>
+    <div class="actions">
+      <button id="copyBtn" class="ghost" disabled>复制</button>
+      <button id="exportBtn" class="ghost" disabled>导出 Markdown</button>
+    </div>
+  </div>
+  <article id="summary" class="markdown-body summary-empty">加载中…</article>
+</main>
+
+<div id="toast" class="toast"></div>
+<script src="vendor/marked.min.js"></script>
+<script src="vendor/purify.min.js"></script>
+<script src="summary.js"></script>
+</body>
+</html>

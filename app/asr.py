@@ -82,13 +82,17 @@ class Qwen3ASRClient:
         text = re.sub(r"^language\s+[^<\n]+", "", text, flags=re.IGNORECASE).strip()
         return text
 
-    def transcribe(self, audio: np.ndarray, sr: int, progress_cb=None) -> list[ASRSegment]:
+    def transcribe(self, audio: np.ndarray, sr: int, progress_cb=None,
+                   on_segment=None) -> list[ASRSegment]:
         chunks = list(iter_chunks(audio, sr, settings.chunk_seconds, 0.0))
         segments: list[ASRSegment] = []
         for i, (start, end, chunk) in enumerate(chunks):
             text = self.transcribe_chunk(chunk, sr)
             if text:
-                segments.append(ASRSegment(start / sr, end / sr, text))
+                segment = ASRSegment(start / sr, end / sr, text)
+                segments.append(segment)
+                if on_segment:
+                    on_segment(segment)
             if progress_cb:
                 progress_cb(i + 1, len(chunks))
         return segments

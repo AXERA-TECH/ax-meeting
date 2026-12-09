@@ -32,6 +32,7 @@ class JobManager:
             "filename": filename,
             "num_speakers": num_speakers,
             "result": None,
+            "partial": {},
             "error": None,
         }
         with self.lock:
@@ -51,8 +52,16 @@ class JobManager:
         def progress(stage: str, value: int, message: str) -> None:
             self._update(job_id, stage=stage, progress=value, message=message)
 
+        def partial(update: dict) -> None:
+            with self.lock:
+                job = self.jobs.get(job_id)
+                if job:
+                    job.setdefault("partial", {}).update(update)
+
         try:
-            result = self.pipeline.process(audio_path, num_speakers, progress_cb=progress)
+            result = self.pipeline.process(
+                audio_path, num_speakers, progress_cb=progress, partial_cb=partial
+            )
             self._update(
                 job_id,
                 status="done",
@@ -76,4 +85,8 @@ class JobManager:
     def get(self, job_id: str) -> dict | None:
         with self.lock:
             job = self.jobs.get(job_id)
-            return dict(job) if job else None
+            if not job:
+                return None
+            copied = dict(job)
+            copied["partial"] = dict(job.get("partial") or {})
+            return copied

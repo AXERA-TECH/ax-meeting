@@ -4,8 +4,9 @@
 
 上传一段会议音频，生成：
 
-- 带说话人标签和时间戳的转写
-- 结构化会议纪要（摘要 / 行动项 / 待确认）
+- 实时转写：ASR 边识别边显示，类似钉钉/腾讯会议
+- 说话人自动识别 + 时间戳
+- 结构化会议纪要（摘要 / 行动项 / 待确认），独立页面展示
 
 ## 架构
 
@@ -66,8 +67,8 @@ http://10.126.35.46:8095/
 1. 选择会议音频（WAV / FLAC / OGG / MP3，最大 200MB）。
 2. 说话人数量默认「自动」，也可以手动指定 2–5 人。
 3. 点击「开始分析」。
-4. 左侧查看带说话人标签的转写，右侧查看纪要。
-5. 可导出转写 TXT、复制纪要。
+4. 分析过程中，转写会实时出现；说话人分离完成后自动按 speaker 重排。
+5. 完成后点「查看纪要」进入独立纪要页面，支持复制 / 导出 Markdown。
 
 ## API
 
@@ -123,7 +124,13 @@ ax-meeting/
 │   ├── jobs.py          # 任务队列
 │   ├── audio.py         # 加载 / 重采样 / 分块
 │   └── config.py        # 环境变量配置
-├── web/                 # 会议 UI（原生 HTML/CSS/JS）
+├── web/
+│   ├── index.html       # 实时转写页
+│   ├── summary.html     # 独立纪要页
+│   ├── app.js           # 转写页逻辑
+│   ├── summary.js       # 纪要页逻辑
+│   ├── style.css
+│   └── vendor/          # marked + DOMPurify（本地）
 ├── tests/               # 测试音频生成 / pipeline 测试
 ├── scripts/run.sh       # 启动脚本
 └── docs/DEVELOPMENT.md  # 开发记录
@@ -135,7 +142,7 @@ ax-meeting/
 - 自动说话人数量基于余弦距离阈值聚类；极端重叠语音/方言场景可能过分割，可手动指定 2–5 人兜底。
 - 说话人区分是 CPU Resemblyzer 方案，后续可替换为 MOSS-Transcribe-Diarize。
 - 仅支持上传音频，实时录音/字幕未实现。
-- 纪要为 Markdown 文本，暂未做 JSON 结构化解析。
+- 纪要页用 marked + DOMPurify 渲染 Markdown；暂未做 JSON 结构化解析。
 
 ## 下一步
 

@@ -21,7 +21,7 @@
 </header>
 
 <section class="pipeline" aria-label="Pipeline">
-  <div class="pipe-heading"><b>处理流程</b><small>上传 → 转写 → 说话人 → 对齐 → 纪要</small></div>
+  <div class="pipe-heading"><b>处理流程</b><small>上传 → 实时转写 → 说话人分离 → 对齐 → 纪要</small></div>
   <div class="pipe-row">
     <div class="node" id="nodeUpload"><b>上传</b><span>upload</span></div>
     <div class="wire" id="wire1"><i></i><em></em></div>
@@ -40,6 +40,7 @@
     <div class="panel-head">
       <div><b>会议转写</b><small id="transcriptMeta">等待上传</small></div>
       <div class="actions">
+        <button id="summaryBtn" class="primary" disabled>查看纪要 →</button>
         <button id="exportBtn" class="ghost" disabled>导出</button>
         <button id="clearBtn" class="ghost">清空</button>
       </div>
@@ -47,7 +48,7 @@
     <div class="transcript" id="transcript">
       <div class="empty">
         <div class="empty-logo">AM</div>
-        <p>上传一段会议音频，生成带说话人标签的转写和会议纪要。</p>
+        <p>上传一段会议音频，实时查看转写，分析完成后生成会议纪要。</p>
         <p class="hint">支持 WAV / FLAC / OGG / MP3，单文件最大 200MB。</p>
       </div>
     </div>
@@ -75,25 +76,8 @@
       <div class="progress"><i id="progressFill"></i></div>
       <span id="progressText">就绪</span>
     </div>
-  </section>
-
-  <aside class="panel summary-panel">
-    <div class="panel-head">
-      <div><b>会议纪要</b><small id="summaryMeta">分析完成后生成</small></div>
-      <div class="actions"><button id="copyBtn" class="ghost" disabled>复制</button></div>
-    </div>
-    <div class="summary" id="summary">
-      <div class="empty small">
-        <p>纪要会包含：</p>
-        <ul>
-          <li>会议摘要</li>
-          <li>行动项</li>
-          <li>待确认问题</li>
-        </ul>
-      </div>
-    </div>
     <div class="meta" id="meta"></div>
-  </aside>
+  </section>
 </div>
 
 <div id="toast" class="toast"></div>
