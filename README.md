@@ -99,6 +99,35 @@ curl http://127.0.0.1:8095/api/meetings/<job_id>
 | `AX_MAX_UPLOAD_MB` | `200` | 上传大小限制 |
 | `AX_MEETING_DATA_DIR` | `./data` | 上传/数据目录 |
 
+## 实测
+
+| 音频 | 时长 | ASR | 说话人 | 纪要 | 总计 |
+|---|---:|---:|---:|---:|---:|
+| 2 人（中/英） | 33.9s | 2.96s | 0.86s | 3.00s | **5.97s** |
+| 2 人（中/英） | 5.18min | 27.33s | 2.53s | 6.15s | **33.51s** |
+
+测试条件：ASR 5s 分块、Qwen3-ASR-1.7B 与 Qwen3.5-4B 同时常驻、宿主 CPU 跑 Resemblyzer。
+
+## 项目结构
+
+```text
+ax-meeting/
+├── app/
+│   ├── main.py          # FastAPI 入口 / API
+│   ├── pipeline.py      # ASR + diarization + align + summary
+│   ├── asr.py           # Qwen3-ASR 客户端
+│   ├── diarization.py   # Resemblyzer + 聚类
+│   ├── align.py         # ASR / speaker 时间对齐
+│   ├── summary.py       # Qwen3.5-4B 纪要
+│   ├── jobs.py          # 任务队列
+│   ├── audio.py         # 加载 / 重采样 / 分块
+│   └── config.py        # 环境变量配置
+├── web/                 # 会议 UI（原生 HTML/CSS/JS）
+├── tests/               # 测试音频生成 / pipeline 测试
+├── scripts/run.sh       # 启动脚本
+└── docs/DEVELOPMENT.md  # 开发记录
+```
+
 ## 当前限制
 
 - ASR 使用固定长度分块，块边界可能切断词语；后续改为 VAD 分段。

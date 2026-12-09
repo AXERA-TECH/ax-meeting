@@ -32,6 +32,49 @@ function toast(message, isError = false) {
   toast._timer = setTimeout(() => { toastEl.className = "toast"; }, 3200);
 }
 
+
+function escapeHtml(text) {
+  return String(text || "").replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[ch]));
+}
+
+function inlineMarkdown(text) {
+  return text
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/`(.+?)`/g, "<code>$1</code>");
+}
+
+function renderMarkdown(text) {
+  const lines = String(text || "").split("\n");
+  let html = "";
+  let inList = false;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^###\s+/.test(trimmed)) {
+      if (inList) { html += "</ul>"; inList = false; }
+      html += `<h3>${inlineMarkdown(escapeHtml(trimmed.replace(/^###\s+/, "")))}</h3>`;
+    } else if (/^##\s+/.test(trimmed)) {
+      if (inList) { html += "</ul>"; inList = false; }
+      html += `<h2>${inlineMarkdown(escapeHtml(trimmed.replace(/^##\s+/, "")))}</h2>`;
+    } else if (/^#\s+/.test(trimmed)) {
+      if (inList) { html += "</ul>"; inList = false; }
+      html += `<h1>${inlineMarkdown(escapeHtml(trimmed.replace(/^#\s+/, "")))}</h1>`;
+    } else if (/^-\s+/.test(trimmed)) {
+      if (!inList) { html += "<ul>"; inList = true; }
+      html += `<li>${inlineMarkdown(escapeHtml(trimmed.replace(/^-\s+/, "")))}</li>`;
+    } else if (trimmed === "") {
+      if (inList) { html += "</ul>"; inList = false; }
+      html += "<br>";
+    } else {
+      if (inList) { html += "</ul>"; inList = false; }
+      html += `<p>${inlineMarkdown(escapeHtml(trimmed))}</p>`;
+    }
+  }
+  if (inList) html += "</ul>";
+  return html;
+}
+
 function fmtDuration(seconds) {
   seconds = Math.max(0, Math.round(seconds || 0));
   const h = Math.floor(seconds / 3600);
@@ -156,7 +199,7 @@ function renderTranscript(transcript, duration) {
 function renderResult(result) {
   lastResult = result;
   renderTranscript(result.transcript, result.duration);
-  summaryEl.textContent = result.summary || "（空）";
+  summaryEl.innerHTML = result.summary ? renderMarkdown(result.summary) : "<p>（空）</p>";
   const timings = result.timings || {};
   const total = timings.total || ((timings.asr || 0) + (timings.diarization || 0) + (timings.summary || 0));
   summaryMeta.textContent = `生成完成 · 约 ${total.toFixed(1)}s`;
