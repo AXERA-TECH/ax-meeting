@@ -247,6 +247,9 @@ function enableSummary(jobId) {
 
 function renderPartial(job) {
   const partial = job.partial || {};
+  if (!lastSummary && viewSummary.classList.contains("active")) {
+    summaryMeta.textContent = progressText.textContent;
+  }
   if (partial.summary && !lastSummary) {
     lastSummary = partial.summary;
     summaryBadge.hidden = false;
