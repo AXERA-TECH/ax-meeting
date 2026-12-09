@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import Awaitable, Callable
+
+import numpy as np
+from math import gcd
+from scipy.signal import resample_poly
+
+from .align import align_segments, merge_turns
+from .asr import ASRSegment
+from .config import settings
+
+SendFn = Callable[[dict], Awaitable[None]]
+
+
+class AudioBuffer:
+    """Preallocated mono float32 buffer with amortized growth."""
+
+    def __init__(self, sr: int = 16000, initial_seconds: float = 600.0):
+        self.sr = sr
+        self.capacity = int(initial_seconds * sr)
+        self.data = np.zeros(self.capacity, dtype=np.float32)
+        self.size = 0
+
+    def append(self, pcm: np.ndarray) -> None:
+        if self.size + len(pcm) > self.capacity:
+            new_capacity = max(self.capacity * 2, self.size + len(pcm))
+            new_data = np.zeros(new_capacity, dtype=np.float32)
+            new_data[: self.size] = self.data[: self.size]
+            self.data = new_data
+            self.capacity = new_capacity
+        self.data[self.size : self.size + len(pcm)] = pcm
+        self.size += len(pcm)
+
+    def view(self, start: int = 0, end: int | None = None) -> np.ndarray:
+        end = self.size if end is None else min(end, self.size)
+        return self.data[start:end]
+
+    @property
+    def duration(self) -> float:
+        return self.size / self.sr
+
+
+class LiveSession:
+    """One live meeting WebSocket session.
+
+    Client sends 16 kHz mono PCM16 frames.  The session accumulates audio,
+    transcribes fixed chunks as they become available, periodically re-runs
+    diarization on the accumulated audio, and emits speaker-tagged transcript.
+    """
+
+    def __init__(self, asr, diarizer, llm, send: SendFn,
+                 num_speakers: int | None = None,
+                 chunk_seconds: float | None = None,
+                 diarize_interval: float | None = None,
+                 sample_rate: int = 16000):
+        self.asr = asr
+        self.diarizer = diarizer
+        self.llm = llm
+        self._send = send
+        self.num_speakers = num_speakers
+        self.chunk_seconds = chunk_seconds or float(
+            __import__("os").environ.get("AX_LIVE_CHUNK_SECONDS", "2")
+        )
+        self.diarize_interval = diarize_interval or float(
+            __import__("os").environ.get("AX_LIVE_DIARIZE_INTERVAL", "15")
+        )
+        self.sr = settings.sample_rate
+        self.client_sr = int(sample_rate or self.sr)
+        self.buffer = AudioBuffer(self.sr)
+        self.processed = 0
+        self.last_diarize = 0.0
+        self.asr_segments: list[dict] = []
+        self.speaker_segments: list[dict] = []
+        self.transcript: list[dict] = []
+        self.summary = ""
+        self.started_at = time.time()
+        self.closed = False
+
+    async def _emit(self, payload: dict) -> None:
+        if self.closed:
+            return
+        try:
+            await self._send(payload)
+        except Exception:
+            self.closed = True
+
+    async def add_audio(self, pcm16: bytes) -> None:
+        audio = np.frombuffer(pcm16, dtype=np.int16).astype(np.float32) / 32768.0
+        if self.client_sr != self.sr and audio.size:
+            g = gcd(int(self.client_sr), int(self.sr))
+            audio = resample_poly(audio, self.sr // g, self.client_sr // g)
+        self.buffer.append(audio)
+        await self._process_ready_chunks(final=False)
+        if self.buffer.duration - self.last_diarize >= self.diarize_interval:
+            await self.diarize()
+
+    async def _process_ready_chunks(self, final: bool = False) -> None:
+        chunk_samples = max(1, int(self.chunk_seconds * self.sr))
+        while self.buffer.size - self.processed >= chunk_samples:
+            await self._transcribe_chunk(chunk_samples)
+        if final and self.buffer.size > self.processed:
+            await self._transcribe_chunk(self.buffer.size - self.processed)
+
+    async def _transcribe_chunk(self, n_samples: int) -> None:
+        chunk = self.buffer.view(self.processed, self.processed + n_samples).copy()
+        start = self.processed / self.sr
+        end = (self.processed + n_samples) / self.sr
+        self.processed += n_samples
+        text = await asyncio.to_thread(self.asr.transcribe_chunk, chunk, self.sr)
+        if text:
+            segment = {"start": start, "end": end, "text": text}
+            self.asr_segments.append(segment)
+            await self._emit({"type": "partial", "segment": segment})
+
+    async def diarize(self) -> None:
+        audio = self.buffer.view(0, self.buffer.size).copy()
+        speaker_segments = await asyncio.to_thread(
+            self.diarizer.diarize, audio, self.sr, self.num_speakers
+        )
+        self.speaker_segments = [seg.as_dict() for seg in speaker_segments]
+        transcript = merge_turns(
+            align_segments([ASRSegment(**seg) for seg in self.asr_segments], speaker_segments)
+        )
+        self.transcript = transcript
+        self.last_diarize = self.buffer.duration
+        speakers = sorted({turn["speaker"] for turn in transcript})
+        await self._emit({
+            "type": "transcript",
+            "segments": transcript,
+            "speakers": speakers,
+            "duration": self.buffer.duration,
+        })
+
+    async def stop(self) -> None:
+        await self._process_ready_chunks(final=True)
+        await self.diarize()
+        summary_started = time.time()
+        self.summary = await asyncio.to_thread(self.llm.summarize, self.transcript)
+        result = {
+            "duration": self.buffer.duration,
+            "transcript": self.transcript,
+            "speakers": sorted({turn["speaker"] for turn in self.transcript}),
+            "summary": self.summary,
+            "timings": {
+                "total": round(time.time() - self.started_at, 2),
+                "summary": round(time.time() - summary_started, 2),
+            },
+            "warnings": [],
+        }
+        await self._emit({"type": "summary", "summary": self.summary})
+        await self._emit({"type": "done", "result": result})

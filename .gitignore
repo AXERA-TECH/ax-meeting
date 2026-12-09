@@ -8,3 +8,4 @@ data/jobs/
 *.flac
 *.ogg
 .DS_Store
+certs/

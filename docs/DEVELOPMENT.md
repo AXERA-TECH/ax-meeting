@@ -101,3 +101,23 @@ ASR 和 4B 同时常驻，不做模型切换。
 - 「查看纪要」只切换 Tab，不再跳转 `summary.html`。
 - 纪要 Tab 在生成过程中显示进度，完成后用 marked + DOMPurify 渲染 Markdown。
 - `summary.html` 保留为可选的独立分享页。
+
+### 实时会议浏览器 Demo
+
+- 新增 `/ws/meeting` WebSocket：
+  - 客户端发送 16kHz PCM16 帧（0.5s）。
+  - 服务端每 2s 做一次 Qwen3-ASR 分块转写，发 `partial` 事件。
+  - 每 15s 对累计音频做一次 Resemblyzer 说话人分离，发 `transcript` 事件。
+  - 客户端发 `stop` 后，服务端做最终转写/说话人分离/Qwen3.5-4B 纪要，发 `summary` + `done`。
+- 前端新增：
+  - `AudioWorklet` 采集麦克风，16kHz PCM16，0.5s 一帧。
+  - 「开始会议 / 结束会议」按钮、录音状态、音量条。
+  - 实时字幕先显示未分 speaker 的 ASR，收到 `transcript` 后按 speaker 重排。
+- HTTPS：
+  - 浏览器 `getUserMedia` 要求安全上下文。
+  - `scripts/run-https.sh` 生成自签名证书（SAN 含 10.126.35.46），在 8096 端口提供 HTTPS。
+  - 上传模式仍走 HTTP 8095。
+- WebSocket 测试：
+  - 34s / 2 人音频，partial 每 2s 一段，transcript 2 speakers，summary + done 正常。
+  - HTTP 和 HTTPS 两条链路都通过。
+- 未测项：浏览器真实麦克风（当前环境无浏览器），需要在客户侧用 Chrome/Edge 验证。

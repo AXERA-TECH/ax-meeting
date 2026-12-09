@@ -70,6 +70,39 @@ http://10.126.35.46:8095/
 4. 分析过程中，转写会实时出现；说话人分离完成后自动按 speaker 重排。
 5. 完成后点「查看纪要」切换到「会议纪要」Tab（同页，不跳转），支持复制 / 导出 Markdown。
 
+## 实时会议（浏览器 Demo）
+
+实时会议需要 **HTTPS**（浏览器麦克风权限要求）：
+
+```text
+https://10.126.35.46:8096/
+```
+
+首次打开浏览器会提示自签名证书，选择「高级 → 继续前往」，然后允许麦克风。
+
+步骤：
+
+1. 打开 `https://10.126.35.46:8096/`
+2. 点「开始会议」
+3. 说话，转写会每 2 秒左右追加一段
+4. 每 15 秒左右自动做一次说话人分离，按 speaker 重排
+5. 点「结束会议」→ 生成纪要 → 切到「会议纪要」Tab
+
+技术链路：
+
+```text
+浏览器麦克风
+  → AudioWorklet（16kHz PCM16）
+  → WebSocket /ws/meeting
+  → 2s 分块 Qwen3-ASR-1.7B
+  → partial 事件（实时字幕）
+  → 每 15s Resemblyzer 说话人分离
+  → transcript 事件（speaker 重排）
+  → 结束时 Qwen3.5-4B 生成纪要
+```
+
+> HTTP 的 `http://10.126.35.46:8095/` 仍可用于上传模式；实时会议必须走 HTTPS 8096。
+
 ## API
 
 | 方法 | 路径 | 说明 |
@@ -115,7 +148,8 @@ curl http://127.0.0.1:8095/api/meetings/<job_id>
 ```text
 ax-meeting/
 ├── app/
-│   ├── main.py          # FastAPI 入口 / API
+│   ├── main.py          # FastAPI 入口 / API / WebSocket
+│   ├── streaming.py     # 实时会议会话（分块 ASR + 定期 diarization）
 │   ├── pipeline.py      # ASR + diarization + align + summary
 │   ├── asr.py           # Qwen3-ASR 客户端
 │   ├── diarization.py   # Resemblyzer + 聚类
@@ -129,10 +163,12 @@ ax-meeting/
 │   ├── summary.html     # 可选独立纪要页
 │   ├── app.js           # 转写页逻辑
 │   ├── summary.js       # 纪要页逻辑
+│   ├── pcm-worklet.js   # 麦克风 PCM16 采集
 │   ├── style.css
 │   └── vendor/          # marked + DOMPurify（本地）
 ├── tests/               # 测试音频生成 / pipeline 测试
-├── scripts/run.sh       # 启动脚本
+├── scripts/run.sh       # HTTP 启动（上传模式）
+├── scripts/run-https.sh # HTTPS 启动（实时会议）
 └── docs/DEVELOPMENT.md  # 开发记录
 ```
 

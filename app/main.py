@@ -6,6 +6,7 @@ os.environ.setdefault("MKL_NUM_THREADS", "4")
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")
 os.environ.setdefault("NUMEXPR_NUM_THREADS", "4")
 
+import json
 import logging
 import os
 import time
@@ -13,13 +14,14 @@ import uuid
 
 import requests
 import soundfile as sf
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import settings
 from .jobs import JobManager
+from .streaming import LiveSession
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("ax-meeting")
@@ -158,6 +160,45 @@ def config():
         "max_upload_mb": settings.max_upload_mb,
         "sample_rate": settings.sample_rate,
     }
+
+
+@app.websocket("/ws/meeting")
+async def meeting_stream(websocket: WebSocket):
+    """Live meeting: client sends 16 kHz PCM16 frames, server streams events."""
+    await websocket.accept()
+    session: LiveSession | None = None
+    try:
+        while True:
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                break
+            if message.get("text") is not None:
+                try:
+                    control = json.loads(message["text"])
+                except json.JSONDecodeError:
+                    continue
+                if control.get("type") == "start":
+                    session = LiveSession(
+                        asr=manager.pipeline.asr,
+                        diarizer=manager.pipeline.diarizer,
+                        llm=manager.pipeline.llm,
+                        send=websocket.send_json,
+                        num_speakers=control.get("num_speakers") or None,
+                        chunk_seconds=float(os.environ.get("AX_LIVE_CHUNK_SECONDS", "2")),
+                        diarize_interval=float(os.environ.get("AX_LIVE_DIARIZE_INTERVAL", "15")),
+                        sample_rate=int(control.get("sample_rate") or 16000),
+                    )
+                    await websocket.send_json({"type": "ready"})
+                elif control.get("type") == "stop" and session:
+                    await session.stop()
+                    break
+            elif message.get("bytes") is not None and session:
+                await session.add_audio(message["bytes"])
+    except WebSocketDisconnect:
+        pass
+    finally:
+        if session:
+            session.closed = True
 
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")

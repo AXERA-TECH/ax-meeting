@@ -499,3 +499,51 @@ body.summary-page { display: block; overflow: auto; }
   border-radius: 0;
   padding: 18px 22px;
 }
+
+/* Live meeting */
+.live-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--hair);
+  background: linear-gradient(90deg, rgba(41,245,194,.05), transparent);
+}
+.live-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 160px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.live-status .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #718096;
+}
+.live-status.recording .dot {
+  background: var(--danger);
+  box-shadow: 0 0 9px var(--danger);
+  animation: livePulse 1.2s ease-in-out infinite;
+}
+@keyframes livePulse { 50% { opacity: .4; } }
+.live-level {
+  flex: 1;
+  max-width: 240px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255,255,255,.08);
+  overflow: hidden;
+}
+.live-level i {
+  display: block;
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--warp), var(--weft));
+  transition: width 80ms linear;
+}
+.live-actions { display: flex; gap: 6px; margin-left: auto; }
+.live-actions button { padding: 7px 12px; font-size: 11px; }

@@ -474,6 +474,286 @@ exportSummaryBtn.addEventListener("click", () => {
   URL.revokeObjectURL(a.href);
 });
 
+
+// ---------------------------------------------------------------------------
+// Live meeting: browser microphone -> WebSocket -> streaming ASR
+// ---------------------------------------------------------------------------
+const startLiveBtn = $("startLiveBtn");
+const stopLiveBtn = $("stopLiveBtn");
+const liveStatusEl = $("liveStatus");
+const liveStatusWrap = $("liveStatusWrap");
+const liveLevelEl = $("liveLevel");
+
+let liveActive = false;
+let liveStarting = false;
+let mediaStream = null;
+let audioContext = null;
+let workletNode = null;
+let liveWs = null;
+let pcmAccum = new Int16Array(0);
+let liveTimer = null;
+let liveStartTs = 0;
+
+function mergeInt16(a, b) {
+  const out = new Int16Array(a.length + b.length);
+  out.set(a, 0);
+  out.set(b, a.length);
+  return out;
+}
+
+function setLiveStatus(text, recording = false) {
+  liveStatusEl.textContent = text;
+  liveStatusWrap.classList.toggle("recording", recording);
+}
+
+function updateLiveLevel(pcm16) {
+  let sum = 0;
+  for (let i = 0; i < pcm16.length; i++) sum += pcm16[i] * pcm16[i];
+  const rms = Math.sqrt(sum / Math.max(1, pcm16.length)) / 32768;
+  liveLevelEl.style.width = Math.min(100, rms * 320) + "%";
+}
+
+function stopLiveCapture() {
+  if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
+  if (mediaStream) {
+    mediaStream.getTracks().forEach((t) => t.stop());
+    mediaStream = null;
+  }
+  if (audioContext) {
+    audioContext.close().catch(() => {});
+    audioContext = null;
+  }
+  workletNode = null;
+  pcmAccum = new Int16Array(0);
+  liveLevelEl.style.width = "0%";
+}
+
+function cleanupLive() {
+  liveActive = false;
+  liveStarting = false;
+  startLiveBtn.disabled = false;
+  stopLiveBtn.disabled = true;
+  stopLiveCapture();
+  if (liveWs) {
+    try { liveWs.close(); } catch (e) { /* ignore */ }
+    liveWs = null;
+  }
+  startBtn.disabled = !selectedFile;
+  fileInput.disabled = false;
+  clearBtn.disabled = false;
+  setLiveStatus("实时会议未开始", false);
+}
+
+function handleLiveMessage(event) {
+  let data;
+  try { data = JSON.parse(event.data); } catch (e) { return; }
+
+  if (data.type === "ready") {
+    setLiveStatus("录音中 · 00:00", true);
+    return;
+  }
+
+  if (data.type === "partial") {
+    const seg = data.segment;
+    if (renderedAsrCount === 0) transcriptEl.innerHTML = "";
+    appendTurn({
+      speaker: "ASR",
+      start: seg.start,
+      text: seg.text,
+      color: "#4fd6ff",
+      live: true,
+    });
+    renderedAsrCount++;
+    transcriptMeta.textContent = `实时会议 · ${renderedAsrCount} 段 · ${fmtDuration(seg.end)}`;
+    transcriptEl.scrollTop = transcriptEl.scrollHeight;
+    return;
+  }
+
+  if (data.type === "transcript") {
+    currentDuration = data.duration || currentDuration;
+    renderTranscript(data.segments, currentDuration, false);
+    transcriptEl.scrollTop = transcriptEl.scrollHeight;
+    transcriptRendered = true;
+    transcriptMeta.textContent =
+      `${data.segments.length} 段 · ${data.speakers.length} 位说话人 · ${fmtDuration(currentDuration)}`;
+    lastSummaryResult = {
+      duration: currentDuration,
+      speakers: data.speakers,
+      timings: {},
+      warnings: [],
+    };
+    return;
+  }
+
+  if (data.type === "summary") {
+    lastSummary = data.summary || "";
+    summaryBadge.hidden = false;
+    enableSummary("live");
+    if (viewSummary.classList.contains("active")) renderSummaryView();
+    return;
+  }
+
+  if (data.type === "done") {
+    const result = data.result || {};
+    lastResult = result;
+    lastSummary = result.summary || "";
+    lastSummaryResult = result;
+    summaryBadge.hidden = false;
+    currentDuration = result.duration || currentDuration;
+    renderTranscript(result.transcript || [], currentDuration, true);
+    transcriptRendered = true;
+    renderMeta(result);
+    enableSummary("live");
+    if (viewSummary.classList.contains("active")) renderSummaryView();
+    cleanupLive();
+    setLiveStatus("会议已结束", false);
+    toast("实时会议完成，纪要已生成");
+    return;
+  }
+
+  if (data.type === "status") {
+    setLiveStatus(data.message || "处理中…", true);
+    return;
+  }
+
+  if (data.type === "error") {
+    cleanupLive();
+    setLiveStatus("实时会议错误", false);
+    toast(`实时会议错误：${data.message}`, true);
+  }
+}
+
+function sendLiveAudio(frame) {
+  if (liveWs && liveWs.readyState === WebSocket.OPEN) {
+    liveWs.send(frame.buffer);
+  }
+}
+
+async function startLive() {
+  if (liveActive || liveStarting) return;
+
+  const secure = location.protocol === "https:" ||
+    ["localhost", "127.0.0.1"].includes(location.hostname);
+  if (!secure) {
+    toast("实时会议需要 HTTPS，请用 https://10.126.35.46:8096/ 访问", true);
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    toast("当前浏览器不支持麦克风采集", true);
+    return;
+  }
+
+  liveStarting = true;
+  startLiveBtn.disabled = true;
+  setLiveStatus("请求麦克风…", false);
+
+  try {
+    mediaStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: 1,
+        sampleRate: 16000,
+      },
+    });
+
+    audioContext = new AudioContext({ sampleRate: 16000 });
+    await audioContext.audioWorklet.addModule("/pcm-worklet.js");
+    workletNode = new AudioWorkletNode(audioContext, "pcm-capture", { outputChannelCount: [1] });
+    workletNode.port.onmessage = (event) => {
+      const pcm16 = new Int16Array(event.data);
+      updateLiveLevel(pcm16);
+      pcmAccum = mergeInt16(pcmAccum, pcm16);
+      while (pcmAccum.length >= 8000) {
+        const frame = pcmAccum.slice(0, 8000);
+        pcmAccum = pcmAccum.slice(8000);
+        sendLiveAudio(frame);
+      }
+    };
+
+    const source = audioContext.createMediaStreamSource(mediaStream);
+    source.connect(workletNode);
+    const silent = audioContext.createGain();
+    silent.gain.value = 0;
+    workletNode.connect(silent);
+    silent.connect(audioContext.destination);
+
+    setLiveStatus("连接服务…", false);
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    liveWs = new WebSocket(`${proto}//${location.host}/ws/meeting`);
+    liveWs.binaryType = "arraybuffer";
+
+    liveWs.onopen = () => {
+      liveWs.send(JSON.stringify({
+        type: "start",
+        sample_rate: audioContext ? audioContext.sampleRate : 16000,
+        num_speakers: Number(numSpeakers.value),
+      }));
+      liveActive = true;
+      liveStarting = false;
+      startLiveBtn.disabled = true;
+      stopLiveBtn.disabled = false;
+      startBtn.disabled = true;
+      fileInput.disabled = true;
+      clearBtn.disabled = true;
+      summaryBtn.disabled = true;
+      summaryBtn.onclick = null;
+      exportBtn.disabled = true;
+      lastSummary = "";
+      lastSummaryResult = null;
+      lastPartialKey = "";
+      transcriptRendered = false;
+      renderedAsrCount = 0;
+      currentDuration = 0;
+      summaryBadge.hidden = true;
+      summaryMeta.textContent = "会议结束后生成";
+      summaryInfo.innerHTML = "";
+      summaryBody.innerHTML = `<div class="empty small"><p>会议进行中，结束后生成纪要。</p></div>`;
+      copySummaryBtn.disabled = true;
+      exportSummaryBtn.disabled = true;
+      transcriptEl.innerHTML = "";
+      transcriptMeta.textContent = "实时会议 · 0 段 · 00:00";
+      metaEl.innerHTML = "";
+      liveStartTs = Date.now();
+      setLiveStatus("录音中 · 00:00", true);
+      liveTimer = setInterval(() => {
+        const sec = Math.floor((Date.now() - liveStartTs) / 1000);
+        setLiveStatus(`录音中 · ${fmtDuration(sec)}`, true);
+      }, 1000);
+    };
+
+    liveWs.onmessage = handleLiveMessage;
+    liveWs.onerror = () => {
+      cleanupLive();
+      setLiveStatus("连接失败", false);
+      toast("实时会议连接失败", true);
+    };
+    liveWs.onclose = () => {
+      if (liveActive) {
+        cleanupLive();
+        setLiveStatus("连接已断开", false);
+      }
+    };
+  } catch (e) {
+    toast(`无法启动实时会议：${e.message}`, true);
+    cleanupLive();
+  }
+}
+
+function stopLive() {
+  if (!liveActive) return;
+  setLiveStatus("结束中，生成纪要…", false);
+  stopLiveBtn.disabled = true;
+  if (liveWs && liveWs.readyState === WebSocket.OPEN) {
+    liveWs.send(JSON.stringify({ type: "stop" }));
+  }
+  stopLiveCapture();
+}
+
+startLiveBtn.addEventListener("click", startLive);
+stopLiveBtn.addEventListener("click", stopLive);
+
 emptyTranscript();
 health();
 setInterval(health, 15000);

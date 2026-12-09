@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source .venv/bin/activate
+mkdir -p certs
+if [ ! -f certs/cert.pem ] || [ ! -f certs/key.pem ]; then
+  openssl req -x509 -newkey rsa:2048 -nodes \
+    -keyout certs/key.pem -out certs/cert.pem -days 365 \
+    -subj "/CN=ax-meeting" \
+    -addext "subjectAltName=IP:10.126.35.46,DNS:localhost"
+fi
+export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
+export MKL_NUM_THREADS="${MKL_NUM_THREADS:-4}"
+export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-4}"
+export AX_ASR_CHUNK_SECONDS="${AX_ASR_CHUNK_SECONDS:-5}"
+export AX_LIVE_CHUNK_SECONDS="${AX_LIVE_CHUNK_SECONDS:-2}"
+export AX_LIVE_DIARIZE_INTERVAL="${AX_LIVE_DIARIZE_INTERVAL:-15}"
+exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8096}" \
+  --ssl-certfile certs/cert.pem --ssl-keyfile certs/key.pem
