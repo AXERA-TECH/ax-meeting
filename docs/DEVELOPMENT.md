@@ -164,3 +164,10 @@ ASR 和 4B 同时常驻，不做模型切换。
 - 示例按钮改为 `POST /api/meetings/from-sample`，服务端直接复制示例建任务，不再「下载到浏览器再上传」。
 - 自定义文件上传改用 `XMLHttpRequest`，显示上传进度百分比。
 - 长录音建议用 MP3/OGG；1 小时 48kHz 立体声 WAV 约 1.1GB。
+
+### CAM++ 模型预置
+
+- 权重放在 `models/campplus/campplus_cn_common.bin`（27MB，Apache 2.0）。
+- 启动时 `SpeakerDiarizer` 优先加载本地目录；本地不存在才回退 ModelScope。
+- 启动日志确认：`initiate model from .../models/campplus`，无下载。
+- `.bin` 不入 Git；新机器运行 `scripts/fetch-models.sh`。

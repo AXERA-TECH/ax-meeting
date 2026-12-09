@@ -39,7 +39,8 @@ pip install torch torchvision torchaudio --index-url https://download.pytorch.or
 pip install -r requirements.txt
 ```
 
-> 首次启动会从 ModelScope 下载 CAM++ 说话人模型（约 28MB）。
+> CAM++ 说话人模型已预置在 `models/campplus/`，启动时直接读本地，不联网。
+> 新机器如果缺少权重，运行 `scripts/fetch-models.sh` 下载。
 
 ### 2. 确认板端服务
 
@@ -167,6 +168,8 @@ ax-meeting/
 │   ├── jobs.py          # 任务队列
 │   ├── audio.py         # 加载 / 重采样 / 分块
 │   └── config.py        # 环境变量配置
+├── models/
+│   └── campplus/        # CAM++ 说话人模型（权重不入 Git）
 ├── web/
 │   ├── index.html       # 同页 Tab：实时转写 / 会议纪要
 │   ├── summary.html     # 可选独立纪要页
@@ -178,6 +181,7 @@ ax-meeting/
 ├── tests/               # 测试音频生成 / pipeline 测试
 ├── scripts/run.sh       # HTTP 启动（上传模式）
 ├── scripts/run-https.sh # HTTPS 启动（实时会议）
+├── scripts/fetch-models.sh # 下载 CAM++ 权重（新机器）
 └── docs/DEVELOPMENT.md  # 开发记录
 ```
 

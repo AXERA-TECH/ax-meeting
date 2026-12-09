@@ -9,3 +9,4 @@ data/jobs/
 *.ogg
 .DS_Store
 certs/
+models/campplus/*.bin

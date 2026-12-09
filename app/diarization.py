@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from dataclasses import dataclass
 from typing import Iterable
@@ -11,6 +12,9 @@ from sklearn.cluster import SpectralClustering
 from silero_vad import get_speech_timestamps, load_silero_vad
 
 logger = logging.getLogger(__name__)
+
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_CAMPPLUS_DIR = os.path.join(_PROJECT_ROOT, "models", "campplus")
 
 torch.set_num_threads(4)
 try:
@@ -49,10 +53,14 @@ class SpeakerDiarizer:
             with self._pipeline_lock:
                 if self._pipeline is None:
                     from modelscope.pipelines import pipeline
-                    self._pipeline = pipeline(
-                        "speaker-verification",
-                        "iic/speech_campplus_sv_zh-cn_16k-common",
+                    # Prefer the vendored model; fall back to ModelScope only
+                    # when the local directory is missing (e.g. fresh clone).
+                    model = (
+                        _CAMPPLUS_DIR
+                        if os.path.isfile(os.path.join(_CAMPPLUS_DIR, "configuration.json"))
+                        else "iic/speech_campplus_sv_zh-cn_16k-common"
                     )
+                    self._pipeline = pipeline("speaker-verification", model)
         return self._pipeline
 
     def _get_vad(self):
