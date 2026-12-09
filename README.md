@@ -35,9 +35,11 @@ source .venv/bin/activate
 pip install -U pip
 
 # CPU 版 torch（Resemblyzer 依赖）
-pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
 ```
+
+> 首次启动会从 ModelScope 下载 CAM++ 说话人模型（约 28MB）。
 
 ### 2. 确认板端服务
 
@@ -131,8 +133,8 @@ curl http://127.0.0.1:8095/api/meetings/<job_id>
 | `AX_ASR_BASE` | `http://10.126.9.246:18081` | Qwen3-ASR-1.7B 地址 |
 | `AX_LLM_BASE` | `http://10.126.9.246:18080` | Qwen3.5-4B 地址 |
 | `AX_ASR_CHUNK_SECONDS` | `15` | ASR 分块秒数；Demo 用 5s |
-| `AX_DIARIZATION_DISTANCE_THRESHOLD` | `0.35` | 自动说话人聚类的余弦距离阈值 |
-| `AX_LIVE_VAD_THRESHOLD` | `0.15` | 实时会议 VAD 语音帧比例阈值 |
+| `AX_LIVE_VAD_THRESHOLD` | `0.5` | 实时会议 Silero VAD 概率阈值 |
+| `AX_LIVE_SPEECH_RATIO` | `0.15` | 实时会议每个 chunk 的最低语音比例 |
 | `AX_LIVE_MIN_SPEECH_SECONDS` | `0.3` | 实时会议每个 chunk 最少语音秒数 |
 | `AX_LIVE_MIN_RMS` | `0.0005` | 实时会议最低 RMS，过滤静音 |
 | `AX_MAX_UPLOAD_MB` | `200` | 上传大小限制 |
@@ -179,7 +181,8 @@ ax-meeting/
 ## 当前限制
 
 - ASR 使用固定长度分块，块边界可能切断词语；后续改为 VAD 分段。
-- 自动说话人数量基于余弦距离阈值聚类；极端重叠语音/方言场景可能过分割，可手动指定 2–5 人兜底。
+- 自动说话人数量基于谱聚类特征间隙；3 人以上/相似音色可能少分，可手动指定 2–5 人兜底。
+- 实时会议的说话人分离在结束时统一做（不是每 15s 增量），保证结果稳定。
 - 说话人区分是 CPU Resemblyzer 方案，后续可替换为 MOSS-Transcribe-Diarize。
 - 仅支持上传音频，实时录音/字幕未实现。
 - 纪要页用 marked + DOMPurify 渲染 Markdown；暂未做 JSON 结构化解析。

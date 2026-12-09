@@ -6,12 +6,17 @@ from dataclasses import dataclass
 from typing import Iterable
 
 import numpy as np
-import webrtcvad
-from sklearn.cluster import AgglomerativeClustering
-
-from .config import settings
+import torch
+from sklearn.cluster import SpectralClustering
+from silero_vad import get_speech_timestamps, load_silero_vad
 
 logger = logging.getLogger(__name__)
+
+torch.set_num_threads(4)
+try:
+    torch.set_num_interop_threads(1)
+except RuntimeError:
+    pass
 
 
 @dataclass
@@ -24,62 +29,50 @@ class SpeakerSegment:
         return {"start": self.start, "end": self.end, "speaker": self.speaker}
 
 
-class ResemblyzerDiarizer:
-    """Lightweight CPU speaker diarization.
+class SpeakerDiarizer:
+    """Silero VAD + CAM++ (ModelScope) speaker embeddings + spectral clustering.
 
-    Pipeline: webrtcvad speech regions -> 1.5 s overlapping windows ->
-    Resemblyzer embeddings -> agglomerative clustering -> speaker turns.
+    Pipeline: Silero speech regions -> 1.5 s overlapping windows -> CAM++
+    embeddings -> spectral clustering (fixed k or eigengap estimate) -> turns.
     """
 
     def __init__(self, device: str = "cpu", window: float = 1.5, hop: float = 0.75):
         self.device = device
         self.window = window
         self.hop = hop
-        self._encoder = None
-        self._encoder_lock = threading.Lock()
+        self._pipeline = None
+        self._pipeline_lock = threading.Lock()
+        self._vad_model = None
 
-    def _get_encoder(self):
-        if self._encoder is None:
-            with self._encoder_lock:
-                if self._encoder is None:
-                    import torch
-                    torch.set_num_threads(4)
-                    torch.set_num_interop_threads(1)
-                    from resemblyzer import VoiceEncoder
-                    self._encoder = VoiceEncoder(device=self.device, verbose=False)
-        return self._encoder
+    def _get_pipeline(self):
+        if self._pipeline is None:
+            with self._pipeline_lock:
+                if self._pipeline is None:
+                    from modelscope.pipelines import pipeline
+                    self._pipeline = pipeline(
+                        "speaker-verification",
+                        "iic/speech_campplus_sv_zh-cn_16k-common",
+                    )
+        return self._pipeline
 
-    @staticmethod
-    def _vad_segments(audio: np.ndarray, sr: int) -> list[tuple[float, float]]:
-        vad = webrtcvad.Vad(3)
-        frame_ms = 30
-        frame_len = int(sr * frame_ms / 1000)
-        pcm16 = (np.clip(audio, -1.0, 1.0) * 32767.0).astype(np.int16)
-        speech = []
-        for start in range(0, len(pcm16) - frame_len + 1, frame_len):
-            frame = pcm16[start:start + frame_len].tobytes()
-            speech.append(vad.is_speech(frame, sr))
+    def _get_vad(self):
+        if self._vad_model is None:
+            self._vad_model = load_silero_vad()
+        return self._vad_model
 
-        segments: list[tuple[float, float]] = []
-        start_t: float | None = None
-        for i, is_speech in enumerate(speech):
-            t0 = i * frame_ms / 1000.0
-            if is_speech and start_t is None:
-                start_t = t0
-            elif not is_speech and start_t is not None:
-                segments.append((start_t, t0))
-                start_t = None
-        if start_t is not None:
-            segments.append((start_t, len(speech) * frame_ms / 1000.0))
-
-        # merge short gaps, then drop very short regions
-        merged: list[tuple[float, float]] = []
-        for seg in segments:
-            if merged and seg[0] - merged[-1][1] < 0.3:
-                merged[-1] = (merged[-1][0], seg[1])
-            else:
-                merged.append(seg)
-        return [(a, b) for a, b in merged if b - a >= 0.5]
+    def _vad_segments(self, audio: np.ndarray, sr: int) -> list[tuple[float, float]]:
+        if sr != 16000:
+            raise ValueError("Silero VAD expects 16 kHz audio")
+        timestamps = get_speech_timestamps(
+            torch.from_numpy(audio.astype(np.float32)),
+            self._get_vad(),
+            threshold=0.5,
+            sampling_rate=sr,
+            min_speech_duration_ms=250,
+            speech_pad_ms=30,
+            return_seconds=True,
+        )
+        return [(float(seg["start"]), float(seg["end"])) for seg in timestamps]
 
     def _windows(self, audio: np.ndarray, sr: int,
                  segments: Iterable[tuple[float, float]]) -> Iterable[tuple[float, float, np.ndarray]]:
@@ -102,22 +95,20 @@ class ResemblyzerDiarizer:
                 yield tail_start / sr, end / sr, audio[tail_start:end]
 
     @staticmethod
-    def _estimate_speakers(embeddings: np.ndarray) -> int:
-        """Estimate the speaker count with cosine-distance agglomerative clustering.
-
-        A threshold of ~0.35 works well on Resemblyzer embeddings: same-speaker
-        windows merge, different speakers stay separate.  Silhouette/eigen-gap
-        were tested and over-split on 1/2/3-speaker samples.
-        """
+    def _estimate_speakers(embeddings: np.ndarray, max_speakers: int = 8) -> int:
+        """Estimate speaker count with the eigengap of the normalized Laplacian."""
         if len(embeddings) <= 1:
             return 1
-        labels = AgglomerativeClustering(
-            n_clusters=None,
-            distance_threshold=settings.diarization_distance_threshold,
-            metric="cosine",
-            linkage="average",
-        ).fit_predict(embeddings)
-        return max(1, len(set(labels)))
+        sim = np.clip(embeddings @ embeddings.T, 0.0, 1.0)
+        degree = np.maximum(sim.sum(axis=1), 1e-9)
+        inv_sqrt = np.diag(1.0 / np.sqrt(degree))
+        laplacian = np.eye(len(sim)) - inv_sqrt @ sim @ inv_sqrt
+        eig = np.sort(np.linalg.eigvalsh(laplacian))
+        n = min(max_speakers, len(embeddings) - 1)
+        gaps = np.diff(eig[: n + 1])
+        if len(gaps) == 0:
+            return 1
+        return int(np.argmax(gaps) + 1)
 
     def diarize(self, audio: np.ndarray, sr: int,
                 num_speakers: int | None = None) -> list[SpeakerSegment]:
@@ -125,40 +116,35 @@ class ResemblyzerDiarizer:
         if not segments:
             return [SpeakerSegment(0.0, len(audio) / sr, "SPEAKER_00")]
 
-        encoder = self._get_encoder()
-        embeddings: list[np.ndarray] = []
+        windows: list[np.ndarray] = []
         times: list[tuple[float, float]] = []
         for start, end, window in self._windows(audio, sr, segments):
-            rms = float(np.sqrt(np.mean(window * window))) if window.size else 0.0
-            if rms < 1e-4:
-                continue
-            try:
-                emb = encoder.embed_utterance(window)
-            except Exception as exc:
-                logger.debug("embedding failed at %.2f-%.2f: %s", start, end, exc)
-                continue
-            if np.isfinite(emb).all():
-                embeddings.append(emb)
+            if window.size and float(np.sqrt(np.mean(window * window))) > 1e-4:
+                windows.append(window.astype(np.float32))
                 times.append((start, end))
-
-        if not embeddings:
+        if not windows:
             return [SpeakerSegment(0.0, len(audio) / sr, "SPEAKER_00")]
 
-        X = np.asarray(embeddings, dtype=np.float64)
+        result = self._get_pipeline()(windows, output_emb=True)
+        X = np.asarray(result["embs"], dtype=np.float64)
         X = X / np.clip(np.linalg.norm(X, axis=1, keepdims=True), 1e-9, None)
+
         if num_speakers is None or num_speakers < 1:
-            # Auto: let the cosine-distance threshold decide the cluster count.
-            labels = AgglomerativeClustering(
-                n_clusters=None,
-                distance_threshold=settings.diarization_distance_threshold,
-                metric="cosine",
-                linkage="average",
-            ).fit_predict(X)
+            k = self._estimate_speakers(X)
         else:
-            k = max(1, min(int(num_speakers), len(X)))
-            labels = AgglomerativeClustering(
-                n_clusters=k, metric="cosine", linkage="average"
-            ).fit_predict(X)
+            k = min(int(num_speakers), len(X))
+        k = max(1, k)
+
+        if k == 1:
+            labels = np.zeros(len(X), dtype=int)
+        else:
+            affinity = np.clip(X @ X.T, 0.0, 1.0)
+            labels = SpectralClustering(
+                n_clusters=k,
+                affinity="precomputed",
+                assign_labels="kmeans",
+                random_state=0,
+            ).fit_predict(affinity)
 
         mapping: dict[int, str] = {}
         stable: list[str] = []
@@ -174,3 +160,7 @@ class ResemblyzerDiarizer:
             else:
                 turns.append(SpeakerSegment(start, end, speaker))
         return turns
+
+
+# Backward-compatible alias used by older scripts/tests.
+ResemblyzerDiarizer = SpeakerDiarizer

@@ -16,7 +16,8 @@ class JobManager:
         self.lock = threading.Lock()
 
     def warmup(self) -> None:
-        threading.Thread(target=self.pipeline.diarizer._get_encoder, daemon=True).start()
+        threading.Thread(target=self.pipeline.diarizer._get_pipeline, daemon=True).start()
+        threading.Thread(target=self.pipeline.diarizer._get_vad, daemon=True).start()
 
     def create(self, audio_path: str, num_speakers: int | None, filename: str) -> str:
         job_id = uuid.uuid4().hex

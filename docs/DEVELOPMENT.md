@@ -19,8 +19,8 @@ ASR 和 4B 同时常驻，不做模型切换。
 - [x] 项目骨架：FastAPI + 原生 Web UI
 - [x] 音频加载 / 重采样 / 分块
 - [x] Qwen3-ASR-1.7B 客户端（`/v1/chat/completions` + `input_audio`）
-- [x] CPU 说话人区分（webrtcvad + Resemblyzer + AgglomerativeClustering）
-- [x] 自动说话人数量（余弦距离阈值 0.35，1/2/3 人样本全部正确）
+- [x] CPU 说话人区分（Silero VAD + CAM++（ModelScope）+ 谱聚类）
+- [x] 自动说话人数量（谱特征间隙，1/2 人正确；3 人以上建议手动指定）
 - [x] ASR / speaker 时间对齐 + 合并
 - [x] Qwen3.5-4B 纪要（支持长文本 map-reduce）
 - [x] 任务队列 + 进度查询 API
@@ -46,7 +46,7 @@ ASR 和 4B 同时常驻，不做模型切换。
 1. **PyTorch 线程爆炸**：uvicorn 里 Resemblyzer 默认用满 128 核，diarization 卡住。
    - 处理：`OMP_NUM_THREADS=4`、`torch.set_num_threads(4)`、`torch.set_num_interop_threads(1)`。
 2. **自动说话人数量**：第一版 silhouette / eigen-gap 在 2 说话人样本上分别估成 5 / 1。
-   - 处理：改用余弦距离阈值 0.35 的 `AgglomerativeClustering(n_clusters=None, distance_threshold=0.35)`；
+   - 处理：改用余弦距离阈值 0.5 的 `AgglomerativeClustering(n_clusters=None, distance_threshold=0.5)`；
      1/2/3 人样本分别识别为 1/2/3，UI 默认「自动」。
 3. **ASR 分块边界**：5s 固定分块会切断词语、混合相邻说话人。
    - 处理：Demo 用 5s；后续改 VAD 分段。
@@ -85,7 +85,7 @@ ASR 和 4B 同时常驻，不做模型切换。
 | 2 人 | 2 | 2 |
 | 3 人 | 3 | 3 |
 
-方法：Resemblyzer embedding → 余弦距离层次聚类（`distance_threshold=0.35`）。
+方法：Silero VAD → Resemblyzer embedding → 余弦距离层次聚类（`distance_threshold=0.5`）。
 阈值可通过 `AX_DIARIZATION_DISTANCE_THRESHOLD` 调整。
 
 ### 实时转写 / 独立纪要页
@@ -128,9 +128,9 @@ ASR 和 4B 同时常驻，不做模型切换。
 
 修复：
 
-- `LiveSession` 增加 `webrtcvad.Vad(2)` 门控；
-- 每个 chunk 计算 30ms 语音帧比例、语音秒数、RMS；
-- 低于 `AX_LIVE_VAD_THRESHOLD`（默认 0.15）、少于 `AX_LIVE_MIN_SPEECH_SECONDS`（0.3s）或 RMS < `AX_LIVE_MIN_RMS`（0.0005）时跳过 ASR。
+- `LiveSession` 增加 Silero VAD 门控；
+- 每个 chunk 用 Silero VAD 计算语音比例、语音秒数，并计算 RMS；
+- 低于 `AX_LIVE_SPEECH_RATIO`（默认 0.15）、少于 `AX_LIVE_MIN_SPEECH_SECONDS`（0.3s）或 RMS < `AX_LIVE_MIN_RMS`（0.0005）时跳过 ASR。
 
 测试：
 
@@ -138,3 +138,11 @@ ASR 和 4B 同时常驻，不做模型切换。
 |---|---|
 | 5s 静音 + 5s 语音 + 5s 静音 | partial 只在 4–10s，0–4s / 10–15s 无输出 |
 | 5s 纯静音 | 0 个 partial，0 段转写，summary 为空提示 |
+
+### 说话人模型切换：Resemblyzer → CAM++
+
+- 问题：Resemblyzer 在多线程 PyTorch 下 embedding 不稳定，英文 speaker 会被并入中文。
+- 方案：Silero VAD + ModelScope CAM++（`iic/speech_campplus_sv_zh-cn_16k-common`）+ 谱聚类。
+- 结果（固定人数）：1 人 → 1，2 人 → 2，3 人 → 3。
+- 自动人数：1 人 → 1，2 人 → 2，3 人 → 2（相似音色少分，需手动指定 3）。
+- 实时会议：说话人分离在结束时统一做，避免增量聚类漂移；实时阶段只出 ASR 字幕。

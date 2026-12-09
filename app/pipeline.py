@@ -8,7 +8,7 @@ from typing import Callable
 from .align import align_segments, merge_turns
 from .asr import Qwen3ASRClient
 from .audio import load_audio
-from .diarization import ResemblyzerDiarizer
+from .diarization import SpeakerDiarizer
 from .summary import QwenLLMClient
 
 logger = logging.getLogger(__name__)
@@ -20,7 +20,7 @@ PartialCB = Callable[[dict], None]
 class MeetingPipeline:
     def __init__(self):
         self.asr = Qwen3ASRClient()
-        self.diarizer = ResemblyzerDiarizer()
+        self.diarizer = SpeakerDiarizer()
         self.llm = QwenLLMClient()
 
     def process(self, audio_path: str, num_speakers: int | None = None,

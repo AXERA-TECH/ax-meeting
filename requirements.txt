@@ -5,6 +5,13 @@ numpy>=1.26
 soundfile>=0.12
 scipy>=1.11
 requests>=2.31
-resemblyzer>=0.1.4
-webrtcvad>=2.0.10
+silero-vad>=5.0
 scikit-learn>=1.4
+modelscope>=1.40
+addict
+datasets
+Pillow
+simplejson
+sortedcontainers
+oss2
+torchaudio

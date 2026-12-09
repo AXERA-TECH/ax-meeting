@@ -13,6 +13,7 @@ import websockets
 async def main() -> None:
     uri = sys.argv[1] if len(sys.argv) > 1 else "ws://127.0.0.1:8095/ws/meeting"
     path = sys.argv[2] if len(sys.argv) > 2 else "tests/data/meeting_2spk.wav"
+    num_speakers = int(sys.argv[3]) if len(sys.argv) > 3 else 0
     audio, sr = sf.read(path, dtype="int16")
     assert sr == 16000, sr
     frame = 8000  # 0.5 s
@@ -23,7 +24,7 @@ async def main() -> None:
         ssl_ctx.check_hostname = False
         ssl_ctx.verify_mode = ssl.CERT_NONE
     async with websockets.connect(uri, ssl=ssl_ctx, max_size=None) as ws:
-        await ws.send(json.dumps({"type": "start", "sample_rate": 16000, "num_speakers": 0}))
+        await ws.send(json.dumps({"type": "start", "sample_rate": 16000, "num_speakers": num_speakers}))
         ready = json.loads(await ws.recv())
         print("ready:", ready, flush=True)
 

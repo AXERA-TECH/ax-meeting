@@ -297,7 +297,7 @@ async function health() {
   }
 }
 
-async function useSample(url) {
+async function useSample(url, speakers) {
   try {
     const r = await fetch(url);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -305,6 +305,7 @@ async function useSample(url) {
     const name = url.split("/").pop();
     selectedFile = new File([blob], name, { type: "audio/wav" });
     fileName.textContent = `${name} · ${(selectedFile.size / 1024 / 1024).toFixed(1)} MB`;
+    if (speakers) numSpeakers.value = speakers;
     startBtn.disabled = false;
     toast(`已加载示例：${name}`);
   } catch (e) {
@@ -313,7 +314,7 @@ async function useSample(url) {
 }
 
 document.querySelectorAll("[data-sample]").forEach((btn) => {
-  btn.addEventListener("click", () => useSample(btn.dataset.sample));
+  btn.addEventListener("click", () => useSample(btn.dataset.sample, btn.dataset.speakers));
 });
 
 fileInput.addEventListener("change", () => {

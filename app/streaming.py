@@ -6,8 +6,9 @@ import time
 from typing import Awaitable, Callable
 
 import numpy as np
-import webrtcvad
+import torch
 from math import gcd
+from silero_vad import load_silero_vad, get_speech_timestamps
 from scipy.signal import resample_poly
 
 from .align import align_segments, merge_turns
@@ -71,8 +72,9 @@ class LiveSession:
         )
         self.sr = settings.sample_rate
         self.client_sr = int(sample_rate or self.sr)
-        self.vad = webrtcvad.Vad(2)
-        self.vad_threshold = float(os.environ.get("AX_LIVE_VAD_THRESHOLD", "0.15"))
+        self.vad_model = load_silero_vad()
+        self.vad_threshold = float(os.environ.get("AX_LIVE_VAD_THRESHOLD", "0.5"))
+        self.speech_ratio_threshold = float(os.environ.get("AX_LIVE_SPEECH_RATIO", "0.15"))
         self.min_speech_seconds = float(os.environ.get("AX_LIVE_MIN_SPEECH_SECONDS", "0.3"))
         self.min_rms = float(os.environ.get("AX_LIVE_MIN_RMS", "0.0005"))
         self.buffer = AudioBuffer(self.sr)
@@ -100,8 +102,10 @@ class LiveSession:
             audio = resample_poly(audio, self.sr // g, self.client_sr // g)
         self.buffer.append(audio)
         await self._process_ready_chunks(final=False)
-        if self.buffer.duration - self.last_diarize >= self.diarize_interval:
-            await self.diarize()
+        # Speaker diarization runs once on the full audio in stop().  Running
+        # it incrementally in the event-loop thread gave inconsistent
+        # Resemblyzer embeddings (English merged into Chinese), so the live
+        # phase shows untagged ASR and the final transcript is speaker-tagged.
 
     async def _process_ready_chunks(self, final: bool = False) -> None:
         chunk_samples = max(1, int(self.chunk_seconds * self.sr))
@@ -111,19 +115,22 @@ class LiveSession:
             await self._transcribe_chunk(self.buffer.size - self.processed)
 
     def _speech_stats(self, chunk: np.ndarray) -> tuple[float, float]:
-        """Return (speech_frame_ratio, speech_seconds) using webrtcvad."""
-        pcm16 = (np.clip(chunk, -1.0, 1.0) * 32767.0).astype(np.int16)
-        frame_len = int(0.03 * self.sr)  # 30 ms
-        if len(pcm16) < frame_len:
+        """Return (speech_ratio, speech_seconds) using Silero VAD."""
+        if chunk.size == 0:
             return 0.0, 0.0
-        frames = 0
-        speech_frames = 0
-        for start in range(0, len(pcm16) - frame_len + 1, frame_len):
-            frames += 1
-            if self.vad.is_speech(pcm16[start : start + frame_len].tobytes(), self.sr):
-                speech_frames += 1
-        ratio = speech_frames / max(1, frames)
-        return ratio, speech_frames * frame_len / self.sr
+        audio = torch.from_numpy(chunk.astype(np.float32))
+        timestamps = get_speech_timestamps(
+            audio,
+            self.vad_model,
+            threshold=self.vad_threshold,
+            sampling_rate=self.sr,
+            min_speech_duration_ms=100,
+            speech_pad_ms=30,
+            return_seconds=True,
+        )
+        speech_seconds = sum(max(0.0, seg["end"] - seg["start"]) for seg in timestamps)
+        duration = len(chunk) / self.sr
+        return speech_seconds / max(1e-6, duration), speech_seconds
 
     async def _transcribe_chunk(self, n_samples: int) -> None:
         chunk = self.buffer.view(self.processed, self.processed + n_samples).copy()
@@ -134,8 +141,8 @@ class LiveSession:
         # VAD gate: do not send silence/noise to the ASR model.  Without this,
         # Qwen3-ASR can hallucinate text on a quiet room.
         rms = float(np.sqrt(np.mean(chunk * chunk))) if chunk.size else 0.0
-        speech_ratio, speech_seconds = self._speech_stats(chunk)
-        if (rms < self.min_rms or speech_ratio < self.vad_threshold
+        speech_ratio, speech_seconds = await asyncio.to_thread(self._speech_stats, chunk)
+        if (rms < self.min_rms or speech_ratio < self.speech_ratio_threshold
                 or speech_seconds < self.min_speech_seconds):
             return
 
@@ -147,9 +154,9 @@ class LiveSession:
 
     async def diarize(self) -> None:
         audio = self.buffer.view(0, self.buffer.size).copy()
-        speaker_segments = await asyncio.to_thread(
-            self.diarizer.diarize, audio, self.sr, self.num_speakers
-        )
+        # Run in the event-loop thread: PyTorch/Resemblyzer embeddings are
+        # thread-sensitive, and the main-thread result is the validated one.
+        speaker_segments = self.diarizer.diarize(audio, self.sr, self.num_speakers)
         self.speaker_segments = [seg.as_dict() for seg in speaker_segments]
         transcript = merge_turns(
             align_segments([ASRSegment(**seg) for seg in self.asr_segments], speaker_segments)
