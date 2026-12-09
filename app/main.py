@@ -79,7 +79,7 @@ async def create_meeting(file: UploadFile = File(...), num_speakers: int = Form(
             os.remove(path)
         raise HTTPException(400, f"无法读取音频：{exc}") from exc
 
-    n = num_speakers if num_speakers > 0 else 2
+    n = None if num_speakers <= 0 else num_speakers
     jid = manager.create(path, n, filename)
     logger.info("meeting job %s created: %s (%.2fs, speakers=%s)", jid, filename, duration, n)
     return {

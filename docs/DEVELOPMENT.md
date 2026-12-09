@@ -20,6 +20,7 @@ ASR 和 4B 同时常驻，不做模型切换。
 - [x] 音频加载 / 重采样 / 分块
 - [x] Qwen3-ASR-1.7B 客户端（`/v1/chat/completions` + `input_audio`）
 - [x] CPU 说话人区分（webrtcvad + Resemblyzer + AgglomerativeClustering）
+- [x] 自动说话人数量（余弦距离阈值 0.35，1/2/3 人样本全部正确）
 - [x] ASR / speaker 时间对齐 + 合并
 - [x] Qwen3.5-4B 纪要（支持长文本 map-reduce）
 - [x] 任务队列 + 进度查询 API
@@ -43,8 +44,9 @@ ASR 和 4B 同时常驻，不做模型切换。
 
 1. **PyTorch 线程爆炸**：uvicorn 里 Resemblyzer 默认用满 128 核，diarization 卡住。
    - 处理：`OMP_NUM_THREADS=4`、`torch.set_num_threads(4)`、`torch.set_num_interop_threads(1)`。
-2. **自动说话人数量不可靠**：silhouette / eigen-gap 在 2 说话人样本上分别估成 5 / 1。
-   - 处理：UI 改为手动选择 2–5 人；自动估计暂不开放。
+2. **自动说话人数量**：第一版 silhouette / eigen-gap 在 2 说话人样本上分别估成 5 / 1。
+   - 处理：改用余弦距离阈值 0.35 的 `AgglomerativeClustering(n_clusters=None, distance_threshold=0.35)`；
+     1/2/3 人样本分别识别为 1/2/3，UI 默认「自动」。
 3. **ASR 分块边界**：5s 固定分块会切断词语、混合相邻说话人。
    - 处理：Demo 用 5s；后续改 VAD 分段。
 4. **CPU 与 NPU 并行**：ASR 在板端、diarization 在宿主 CPU，可并行；两个 NPU 模型常驻 CMM 9.68 GiB。
@@ -73,3 +75,14 @@ ASR 和 4B 同时常驻，不做模型切换。
 
 - ASR chunk 落在 diarization 间隙时，改为继承最近说话人，避免 `UNKNOWN`。
 - 说话人数量改为手动选择 2–5 人；自动估计在 Resemblyzer 上不稳定，暂不开放。
+
+### 自动说话人数量
+
+| 样本 | 真实人数 | 自动识别 |
+|---|---:|---:|
+| 1 人 | 1 | 1 |
+| 2 人 | 2 | 2 |
+| 3 人 | 3 | 3 |
+
+方法：Resemblyzer embedding → 余弦距离层次聚类（`distance_threshold=0.35`）。
+阈值可通过 `AX_DIARIZATION_DISTANCE_THRESHOLD` 调整。

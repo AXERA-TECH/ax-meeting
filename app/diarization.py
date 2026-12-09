@@ -9,6 +9,8 @@ import numpy as np
 import webrtcvad
 from sklearn.cluster import AgglomerativeClustering
 
+from .config import settings
+
 logger = logging.getLogger(__name__)
 
 
@@ -100,21 +102,22 @@ class ResemblyzerDiarizer:
                 yield tail_start / sr, end / sr, audio[tail_start:end]
 
     @staticmethod
-    def _estimate_speakers(embeddings: np.ndarray, max_speakers: int = 8) -> int:
-        if len(embeddings) <= 2:
+    def _estimate_speakers(embeddings: np.ndarray) -> int:
+        """Estimate the speaker count with cosine-distance agglomerative clustering.
+
+        A threshold of ~0.35 works well on Resemblyzer embeddings: same-speaker
+        windows merge, different speakers stay separate.  Silhouette/eigen-gap
+        were tested and over-split on 1/2/3-speaker samples.
+        """
+        if len(embeddings) <= 1:
             return 1
-        from sklearn.metrics import silhouette_score
-        best_k, best_score = 1, -1.0
-        for k in range(2, min(max_speakers, len(embeddings) - 1) + 1):
-            labels = AgglomerativeClustering(
-                n_clusters=k, metric="cosine", linkage="average"
-            ).fit_predict(embeddings)
-            if len(set(labels)) < 2:
-                continue
-            score = silhouette_score(embeddings, labels, metric="cosine")
-            if score > best_score:
-                best_k, best_score = k, score
-        return best_k if best_score >= 0.15 else 1
+        labels = AgglomerativeClustering(
+            n_clusters=None,
+            distance_threshold=settings.diarization_distance_threshold,
+            metric="cosine",
+            linkage="average",
+        ).fit_predict(embeddings)
+        return max(1, len(set(labels)))
 
     def diarize(self, audio: np.ndarray, sr: int,
                 num_speakers: int | None = None) -> list[SpeakerSegment]:
@@ -144,13 +147,18 @@ class ResemblyzerDiarizer:
         X = np.asarray(embeddings, dtype=np.float64)
         X = X / np.clip(np.linalg.norm(X, axis=1, keepdims=True), 1e-9, None)
         if num_speakers is None or num_speakers < 1:
-            k = self._estimate_speakers(X)
+            # Auto: let the cosine-distance threshold decide the cluster count.
+            labels = AgglomerativeClustering(
+                n_clusters=None,
+                distance_threshold=settings.diarization_distance_threshold,
+                metric="cosine",
+                linkage="average",
+            ).fit_predict(X)
         else:
-            k = min(int(num_speakers), len(X))
-        k = max(1, k)
-        labels = AgglomerativeClustering(
-            n_clusters=k, metric="cosine", linkage="average"
-        ).fit_predict(X)
+            k = max(1, min(int(num_speakers), len(X)))
+            labels = AgglomerativeClustering(
+                n_clusters=k, metric="cosine", linkage="average"
+            ).fit_predict(X)
 
         mapping: dict[int, str] = {}
         stable: list[str] = []

@@ -64,7 +64,7 @@ http://10.126.35.46:8095/
 ## 使用
 
 1. 选择会议音频（WAV / FLAC / OGG / MP3，最大 200MB）。
-2. 选择说话人数量（2–5 人）。
+2. 说话人数量默认「自动」，也可以手动指定 2–5 人。
 3. 点击「开始分析」。
 4. 左侧查看带说话人标签的转写，右侧查看纪要。
 5. 可导出转写 TXT、复制纪要。
@@ -96,6 +96,7 @@ curl http://127.0.0.1:8095/api/meetings/<job_id>
 | `AX_ASR_BASE` | `http://10.126.9.246:18081` | Qwen3-ASR-1.7B 地址 |
 | `AX_LLM_BASE` | `http://10.126.9.246:18080` | Qwen3.5-4B 地址 |
 | `AX_ASR_CHUNK_SECONDS` | `15` | ASR 分块秒数；Demo 用 5s |
+| `AX_DIARIZATION_DISTANCE_THRESHOLD` | `0.35` | 自动说话人聚类的余弦距离阈值 |
 | `AX_MAX_UPLOAD_MB` | `200` | 上传大小限制 |
 | `AX_MEETING_DATA_DIR` | `./data` | 上传/数据目录 |
 
@@ -131,7 +132,7 @@ ax-meeting/
 ## 当前限制
 
 - ASR 使用固定长度分块，块边界可能切断词语；后续改为 VAD 分段。
-- 说话人数量需要手动指定（2–5）；自动估计在 Resemblyzer 上不稳定，暂不开放。
+- 自动说话人数量基于余弦距离阈值聚类；极端重叠语音/方言场景可能过分割，可手动指定 2–5 人兜底。
 - 说话人区分是 CPU Resemblyzer 方案，后续可替换为 MOSS-Transcribe-Diarize。
 - 仅支持上传音频，实时录音/字幕未实现。
 - 纪要为 Markdown 文本，暂未做 JSON 结构化解析。

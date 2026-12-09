@@ -56,7 +56,8 @@
         <input id="fileInput" type="file" accept="audio/*,.wav,.flac,.ogg,.mp3,.m4a,.aac,.webm">
         <span id="fileName">选择音频文件…</span>
       </label>
-      <select id="numSpeakers" title="说话人数量">
+      <select id="numSpeakers" title="说话人数量（默认自动识别）">
+        <option value="0" selected>自动</option>
         <option value="2">2 人</option>
         <option value="3">3 人</option>
         <option value="4">4 人</option>

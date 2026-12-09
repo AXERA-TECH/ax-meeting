@@ -15,6 +15,7 @@ class Settings:
     llm_model: str = os.getenv("AX_LLM_MODEL", "qwen3.5-4b")
     sample_rate: int = int(os.getenv("AX_SAMPLE_RATE", "16000"))
     chunk_seconds: float = float(os.getenv("AX_ASR_CHUNK_SECONDS", "15"))
+    diarization_distance_threshold: float = float(os.getenv("AX_DIARIZATION_DISTANCE_THRESHOLD", "0.35"))
     max_upload_mb: int = int(os.getenv("AX_MAX_UPLOAD_MB", "200"))
     data_dir: str = os.getenv("AX_MEETING_DATA_DIR", os.path.join(_PROJECT_ROOT, "data"))
 
