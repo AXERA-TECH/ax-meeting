@@ -102,6 +102,15 @@ class SpeakerDiarizer:
                 tail_start = max(start, end - win)
                 yield tail_start / sr, end / sr, audio[tail_start:end]
 
+    def embed(self, wavs: list[np.ndarray]) -> np.ndarray:
+        """Return normalized CAM++ embeddings for a list of mono waveforms."""
+        if not wavs:
+            return np.zeros((0, 192), dtype=np.float64)
+        result = self._get_pipeline()(wavs, output_emb=True)
+        X = np.asarray(result["embs"], dtype=np.float64)
+        X = X / np.clip(np.linalg.norm(X, axis=1, keepdims=True), 1e-9, None)
+        return X
+
     @staticmethod
     def _estimate_speakers(embeddings: np.ndarray, max_speakers: int = 8) -> int:
         """Estimate speaker count with the eigengap of the normalized Laplacian."""

@@ -15,8 +15,15 @@ def main() -> None:
         speakers,
         progress_cb=lambda stage, progress, message: print(f"[{progress:3d}%] {stage}: {message}", flush=True),
     )
-    print("\n=== RESULT ===")
-    print(json.dumps(result, ensure_ascii=False, indent=2)[:12000])
+    print("\n=== RESULT SUMMARY ===")
+    print("speakers:", result["speakers"])
+    print("turns:", len(result["transcript"]))
+    print("timings:", result["timings"])
+    print("warnings:", result["warnings"])
+    print("summary chars:", len(result["summary"] or ""))
+    print("first:", result["transcript"][0] if result["transcript"] else None)
+    print("last:", result["transcript"][-1] if result["transcript"] else None)
+    print("summary head:", (result["summary"] or "")[:600])
 
 
 if __name__ == "__main__":

@@ -176,15 +176,11 @@ class LiveSession:
     async def stop(self) -> None:
         await self._process_ready_chunks(final=True)
 
-        use_moss = (
-            self.moss is not None
-            and self.moss.available()
-            and self.buffer.duration <= settings.moss_max_seconds
-        )
+        use_moss = self.moss is not None and self.moss.available()
         if use_moss:
             audio = self.buffer.view(0, self.buffer.size).copy()
             moss_segments = await asyncio.to_thread(
-                self.moss.transcribe, audio, self.sr
+                self.moss.transcribe_audio, audio, self.sr
             )
             if moss_segments:
                 self.transcript = merge_turns(

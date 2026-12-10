@@ -28,6 +28,7 @@ class MossSegment:
     end: float
     speaker: str
     text: str
+    chunk: int = 0
 
     def as_dict(self) -> dict:
         return {
@@ -43,11 +44,17 @@ class MossClient:
 
     MOSS returns one string of segments:
         [0.29][S01]content[5.32][5.32][S01]content[8.21]...
+
+    Long audio is split into chunks (default 8 min).  MOSS speaker labels
+    are local to each chunk; cross-chunk labels are matched with CAM++
+    embeddings from the SpeakerDiarizer.
     """
 
-    def __init__(self, base_url: str | None = None, timeout: float = 900.0):
+    def __init__(self, base_url: str | None = None, timeout: float = 900.0,
+                 speaker_encoder=None):
         self.base_url = (base_url or settings.moss_base).rstrip("/")
         self.timeout = timeout
+        self.speaker_encoder = speaker_encoder
         self._session = requests.Session()
         self._available: bool | None = None
 
@@ -111,3 +118,87 @@ class MossClient:
         resp.raise_for_status()
         content = resp.json()["choices"][0]["message"]["content"]
         return self.parse(content)
+
+    def transcribe_audio(self, audio: np.ndarray, sr: int) -> list[MossSegment]:
+        """Transcribe arbitrary-length audio, chunking at MOSS's limit."""
+        duration = len(audio) / sr
+        if duration <= settings.moss_max_seconds:
+            return self.transcribe(audio, sr)
+
+        chunk_samples = max(1, int(settings.moss_chunk_seconds * sr))
+        all_segments: list[MossSegment] = []
+        chunk_index = 0
+        start = 0
+        while start < len(audio):
+            end = min(len(audio), start + chunk_samples)
+            if end - start < int(1.0 * sr):
+                break
+            for seg in self.transcribe(audio[start:end], sr):
+                all_segments.append(
+                    MossSegment(
+                        seg.start + start / sr,
+                        seg.end + start / sr,
+                        seg.speaker,
+                        seg.text,
+                        chunk_index,
+                    )
+                )
+            chunk_index += 1
+            start = end
+
+        if self.speaker_encoder is not None and len(all_segments) > 1:
+            all_segments = self._match_speakers(all_segments, audio, sr)
+        return all_segments
+
+    def _match_speakers(self, segments: list[MossSegment],
+                        audio: np.ndarray, sr: int) -> list[MossSegment]:
+        """Map per-chunk MOSS speaker labels to global speaker labels."""
+        wavs: list[np.ndarray] = []
+        for seg in segments:
+            s = int(seg.start * sr)
+            e = int(seg.end * sr)
+            if e - s > int(3.0 * sr):
+                mid = (s + e) // 2
+                s = max(0, mid - int(1.5 * sr))
+                e = min(len(audio), mid + int(1.5 * sr))
+            if e - s < int(0.3 * sr):
+                e = min(len(audio), s + int(0.3 * sr))
+            wavs.append(audio[s:e].astype(np.float32))
+
+        X = self.speaker_encoder.embed(wavs)
+        groups: dict[tuple[int, str], list[int]] = {}
+        for i, seg in enumerate(segments):
+            groups.setdefault((seg.chunk, seg.speaker), []).append(i)
+
+        global_centroids: list[np.ndarray] = []
+        global_labels: list[str] = []
+        mapping: dict[tuple[int, str], str] = {}
+
+        for chunk, local in sorted(groups.keys()):
+            idxs = groups[(chunk, local)]
+            centroid = X[idxs].mean(axis=0)
+            centroid /= max(float(np.linalg.norm(centroid)), 1e-9)
+
+            best_sim = -1.0
+            best_j = -1
+            for j, gc in enumerate(global_centroids):
+                sim = float(centroid @ gc)
+                if sim > best_sim:
+                    best_sim = sim
+                    best_j = j
+
+            if best_j >= 0 and best_sim >= settings.moss_speaker_match_threshold:
+                label = global_labels[best_j]
+                global_centroids[best_j] = global_centroids[best_j] + centroid
+                global_centroids[best_j] /= max(
+                    float(np.linalg.norm(global_centroids[best_j])), 1e-9
+                )
+            else:
+                label = f"S{len(global_labels) + 1:02d}"
+                global_centroids.append(centroid)
+                global_labels.append(label)
+            mapping[(chunk, local)] = label
+
+        for seg in segments:
+            seg.speaker = mapping[(seg.chunk, seg.speaker)]
+        return segments

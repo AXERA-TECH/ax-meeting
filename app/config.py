@@ -16,6 +16,8 @@ class Settings:
     moss_base: str = os.getenv("AX_MOSS_BASE", "http://10.126.9.246:18085")
     use_moss: bool = os.getenv("AX_USE_MOSS", "1").lower() not in ("0", "false", "no")
     moss_max_seconds: float = float(os.getenv("AX_MOSS_MAX_SECONDS", "540"))
+    moss_chunk_seconds: float = float(os.getenv("AX_MOSS_CHUNK_SECONDS", "480"))
+    moss_speaker_match_threshold: float = float(os.getenv("AX_MOSS_SPEAKER_MATCH_THRESHOLD", "0.65"))
     sample_rate: int = int(os.getenv("AX_SAMPLE_RATE", "16000"))
     chunk_seconds: float = float(os.getenv("AX_ASR_CHUNK_SECONDS", "15"))
     max_upload_mb: int = int(os.getenv("AX_MAX_UPLOAD_MB", "200"))

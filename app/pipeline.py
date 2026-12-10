@@ -24,7 +24,7 @@ class MeetingPipeline:
         self.asr = Qwen3ASRClient()
         self.diarizer = SpeakerDiarizer()
         self.llm = QwenLLMClient()
-        self.moss = MossClient()
+        self.moss = MossClient(speaker_encoder=self.diarizer)
 
     def process(self, audio_path: str, num_speakers: int | None = None,
                 progress_cb: ProgressCB | None = None,
@@ -46,16 +46,12 @@ class MeetingPipeline:
         transcript: list[dict] = []
         speakers: list[str] = []
 
-        use_moss = (
-            settings.use_moss
-            and duration <= settings.moss_max_seconds
-            and self.moss.available()
-        )
+        use_moss = settings.use_moss and self.moss.available()
 
         if use_moss:
             report("moss", 20, "MOSS 转写 + 说话人分离")
             t0 = time.time()
-            moss_segments = self.moss.transcribe(audio, sr)
+            moss_segments = self.moss.transcribe_audio(audio, sr)
             timings["moss"] = round(time.time() - t0, 2)
             if not moss_segments:
                 raise RuntimeError("MOSS 未返回转写结果")
@@ -69,12 +65,7 @@ class MeetingPipeline:
             if partial_cb:
                 partial_cb({"transcript": transcript, "speakers": speakers})
         else:
-            if settings.use_moss and duration > settings.moss_max_seconds:
-                warnings.append(
-                    f"音频 {duration:.0f}s 超过 MOSS 单次上限 "
-                    f"{settings.moss_max_seconds:.0f}s，已回退 ASR+CAM++"
-                )
-            elif settings.use_moss:
+            if settings.use_moss:
                 warnings.append("MOSS 服务不可用，已回退 ASR+CAM++")
 
             report("asr", 10, "ASR 转写中")

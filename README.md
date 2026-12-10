@@ -138,7 +138,9 @@ curl http://127.0.0.1:8095/api/meetings/<job_id>
 | `AX_LLM_BASE` | `http://10.126.9.246:18080` | Qwen3.5-4B 地址 |
 | `AX_MOSS_BASE` | `http://10.126.9.246:18085` | MOSS 转写/说话人服务 |
 | `AX_USE_MOSS` | `1` | 是否优先用 MOSS；0 则回退 ASR+CAM++ |
-| `AX_MOSS_MAX_SECONDS` | `540` | MOSS 单次上限，超过回退 ASR+CAM++ |
+| `AX_MOSS_MAX_SECONDS` | `540` | MOSS 单次上限，超过自动切片 |
+| `AX_MOSS_CHUNK_SECONDS` | `480` | 长音频切片长度（8 分钟） |
+| `AX_MOSS_SPEAKER_MATCH_THRESHOLD` | `0.65` | 跨片 speaker 匹配阈值 |
 | `AX_ASR_CHUNK_SECONDS` | `15` | ASR 分块秒数；Demo 用 5s |
 | `AX_LIVE_VAD_THRESHOLD` | `0.5` | 实时会议 Silero VAD 概率阈值 |
 | `AX_LIVE_SPEECH_RATIO` | `0.15` | 实时会议每个 chunk 的最低语音比例 |
@@ -153,6 +155,7 @@ curl http://127.0.0.1:8095/api/meetings/<job_id>
 |---|---:|---:|---:|---:|
 | 3 人（中/英/日） | 56.2s | 4.44s | 2.67s | **7.19s** |
 | 2 人（中/英） | 5.18min | 30.15s | 3.49s | **33.70s** |
+| 2 人（中/英） | 20.75min | 130.78s | 9.04s | **140.63s** |
 
 > 实时会议：Qwen3-ASR 出实时字幕，结束时 MOSS 出最终带 speaker 的转写，再由 4B 生成纪要。
 

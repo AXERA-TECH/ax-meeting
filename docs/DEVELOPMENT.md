@@ -188,3 +188,22 @@ ASR 和 4B 同时常驻，不做模型切换。
 | 2 人 5.18min | MOSS 30.15s，纪要 3.49s，总 33.70s，45 段 |
 | 实时 34s 结束 | 最终稿 5 段 2 speakers，纪要正常 |
 | 三模型并发 | MOSS 2.53s / ASR 2.45s / 4B 0.51s，全部成功 |
+
+### MOSS 长音频切片 + 跨片 speaker 匹配
+
+- `MossClient.transcribe_audio` 按 `AX_MOSS_CHUNK_SECONDS`（默认 480s）切片，逐片请求 MOSS。
+- 片内保留 MOSS 的 `S01/S02` 标签；片间用 CAM++ embedding 计算每个 local speaker 的 centroid，与全局 centroid 做余弦匹配（阈值 `AX_MOSS_SPEAKER_MATCH_THRESHOLD=0.65`），映射成全局 `S01/S02/...`。
+- 20.75 分钟音频（5 分钟样本重复 4 次）实测：
+
+| 项目 | 结果 |
+|---|---:|
+| 切片数 | 3（0–480 / 480–960 / 960–1245s） |
+| 全局 speaker | **S01 / S02**（无重复） |
+| 转写段数 | 180 |
+| MOSS | 130.78s |
+| 纪要 | 9.04s |
+| 总计 | **140.63s** |
+
+- 上传 API 同样通过：speakers S01/S02，180 turns，total 141.3s。
+- 实时结束最终稿：5 turns，2 speakers。
+- 三模型常驻 CMM 15.07 GiB。
