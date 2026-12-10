@@ -1,15 +1,23 @@
 from __future__ import annotations
 
+import json
+import logging
+import os
 import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
+from .config import settings
 from .pipeline import MeetingPipeline
+
+logger = logging.getLogger(__name__)
+HISTORY_DIR = os.path.join(settings.data_dir, "history")
 
 
 class JobManager:
     def __init__(self, max_workers: int = 2):
+        os.makedirs(HISTORY_DIR, exist_ok=True)
         self.pipeline = MeetingPipeline()
         self.executor = ThreadPoolExecutor(max_workers=max_workers)
         self.jobs: dict[str, dict] = {}
@@ -72,6 +80,7 @@ class JobManager:
                 result=result,
                 finished_at=time.time(),
             )
+            self._save_history(job_id)
         except Exception as exc:
             self._update(
                 job_id,
@@ -82,6 +91,62 @@ class JobManager:
                 error=str(exc),
                 finished_at=time.time(),
             )
+
+    def _save_history(self, job_id: str) -> None:
+        try:
+            with self.lock:
+                job = self.jobs.get(job_id)
+                if not job or job.get("status") != "done":
+                    return
+                snapshot = dict(job)
+            result = snapshot.get("result") or {}
+            data = {
+                "job_id": snapshot["id"],
+                "filename": snapshot.get("filename"),
+                "created_at": snapshot.get("created_at"),
+                "finished_at": snapshot.get("finished_at"),
+                "duration": result.get("duration"),
+                "speakers": result.get("speakers"),
+                "transcript": result.get("transcript"),
+                "summary": result.get("summary"),
+                "warnings": result.get("warnings"),
+                "timings": result.get("timings"),
+            }
+            self._write_history(data)
+        except Exception:
+            logger.exception("save history failed")
+
+    def save_live_history(self, result: dict, filename: str = "实时会议") -> str | None:
+        """Persist a finished live meeting so it shows up in /api/history."""
+        if not result:
+            return None
+        job_id = uuid.uuid4().hex
+        now = time.time()
+        data = {
+            "job_id": job_id,
+            "filename": filename,
+            "created_at": now,
+            "finished_at": now,
+            "duration": result.get("duration"),
+            "speakers": result.get("speakers"),
+            "transcript": result.get("transcript"),
+            "summary": result.get("summary"),
+            "warnings": result.get("warnings", []),
+            "timings": result.get("timings", {}),
+        }
+        try:
+            self._write_history(data)
+            return job_id
+        except Exception:
+            logger.exception("save live history failed")
+            return None
+
+    @staticmethod
+    def _write_history(data: dict) -> None:
+        os.makedirs(HISTORY_DIR, exist_ok=True)
+        path = os.path.join(HISTORY_DIR, f"{data['job_id']}.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False, indent=2)
 
     def get(self, job_id: str) -> dict | None:
         with self.lock:

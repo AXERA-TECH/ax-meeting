@@ -82,12 +82,21 @@ class LiveSession:
         self.buffer = AudioBuffer(self.sr)
         self.processed = 0
         self.last_diarize = 0.0
+        self.last_moss = 0.0
+        self.last_summary = 0.0
+        self.final_transcript: list[dict] = []
+        self._live_centroids: list[np.ndarray] = []
+        self._live_labels: list[str] = []
+        self.moss_live_interval = settings.moss_live_interval
+        self.moss_live_window = settings.moss_live_window
+        self.summary_interval = settings.summary_interval
         self.asr_segments: list[dict] = []
         self.speaker_segments: list[dict] = []
         self.transcript: list[dict] = []
         self.summary = ""
         self.started_at = time.time()
         self.closed = False
+        self.result = None
 
     async def _emit(self, payload: dict) -> None:
         if self.closed:
@@ -104,10 +113,17 @@ class LiveSession:
             audio = resample_poly(audio, self.sr // g, self.client_sr // g)
         self.buffer.append(audio)
         await self._process_ready_chunks(final=False)
-        # Speaker diarization runs once on the full audio in stop().  Running
-        # it incrementally in the event-loop thread gave inconsistent
-        # Resemblyzer embeddings (English merged into Chinese), so the live
-        # phase shows untagged ASR and the final transcript is speaker-tagged.
+
+        # Rolling MOSS update: every 20 s re-transcribe the last 60 s with
+        # speaker labels and merge into the finalized transcript.  The 2 s ASR
+        # partials remain the immediate live subtitle tail.
+        if (self.moss is not None and self.moss.available()
+                and self.buffer.duration - self.last_moss >= self.moss_live_interval):
+            await self._moss_update()
+
+        # Rolling summary every 60 s; final summary is generated in stop().
+        if self.buffer.duration - self.last_summary >= self.summary_interval:
+            await self._summary_update()
 
     async def _process_ready_chunks(self, final: bool = False) -> None:
         chunk_samples = max(1, int(self.chunk_seconds * self.sr))
@@ -173,6 +189,48 @@ class LiveSession:
             "duration": self.buffer.duration,
         })
 
+    async def _moss_update(self) -> None:
+        """Re-transcribe the rolling window and merge speaker-tagged turns."""
+        duration = self.buffer.duration
+        window_start = max(0.0, duration - self.moss_live_window)
+        audio = self.buffer.view(int(window_start * self.sr), self.buffer.size).copy()
+        segments = await asyncio.to_thread(self.moss.transcribe_audio, audio, self.sr)
+        for seg in segments:
+            seg.start += window_start
+            seg.end += window_start
+
+        segments, self._live_centroids, self._live_labels = self.moss.match_segments(
+            segments,
+            self.buffer.view(0, self.buffer.size).copy(),
+            self.sr,
+            self._live_centroids,
+            self._live_labels,
+        )
+
+        finalized = [s for s in self.final_transcript if s["end"] <= window_start + 0.5]
+        combined = finalized + [seg.as_dict() for seg in segments]
+        self.transcript = merge_turns(combined)
+        self.final_transcript = [
+            s for s in self.transcript if s["end"] <= window_start + 0.5
+        ]
+        self.last_moss = duration
+        speakers = sorted({turn["speaker"] for turn in self.transcript})
+        await self._emit({
+            "type": "transcript",
+            "segments": self.transcript,
+            "speakers": speakers,
+            "duration": duration,
+        })
+
+    async def _summary_update(self) -> None:
+        transcript = self.transcript or list(self.asr_segments)
+        if not transcript:
+            return
+        summary = await asyncio.to_thread(self.llm.summarize, transcript)
+        self.summary = summary
+        self.last_summary = self.buffer.duration
+        await self._emit({"type": "summary", "summary": summary, "partial": True})
+
     async def stop(self) -> None:
         await self._process_ready_chunks(final=True)
 
@@ -183,6 +241,12 @@ class LiveSession:
                 self.moss.transcribe_audio, audio, self.sr
             )
             if moss_segments:
+                moss_segments, self._live_centroids, self._live_labels = (
+                    self.moss.match_segments(
+                        moss_segments, audio, self.sr,
+                        self._live_centroids, self._live_labels,
+                    )
+                )
                 self.transcript = merge_turns(
                     [seg.as_dict() for seg in moss_segments]
                 )
@@ -214,3 +278,4 @@ class LiveSession:
         }
         await self._emit({"type": "summary", "summary": self.summary})
         await self._emit({"type": "done", "result": result})
+        self.result = result

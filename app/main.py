@@ -9,6 +9,7 @@ os.environ.setdefault("NUMEXPR_NUM_THREADS", "4")
 import json
 import logging
 import os
+import re
 import shutil
 import time
 import uuid
@@ -17,12 +18,13 @@ import requests
 import soundfile as sf
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import settings
-from .jobs import JobManager
+from .jobs import HISTORY_DIR, JobManager
 from .streaming import LiveSession
+from .subtitles import build_srt
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("ax-meeting")
@@ -144,6 +146,21 @@ def get_summary(job_id: str):
     return {"summary": result["summary"], "warnings": result["warnings"]}
 
 
+@app.get("/api/meetings/{job_id}/subtitles")
+def get_subtitles(job_id: str):
+    job = manager.get(job_id)
+    if not job:
+        raise HTTPException(404, "job not found")
+    result = job.get("result")
+    if not result:
+        raise HTTPException(409, "job not finished")
+    return PlainTextResponse(
+        build_srt(result.get("transcript") or []),
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{job_id}.srt"'},
+    )
+
+
 _health_cache = {"time": 0.0, "asr": False, "llm": False}
 
 
@@ -153,6 +170,72 @@ def _check_model(url: str) -> bool:
         return resp.status_code == 200
     except Exception:
         return False
+
+
+@app.get("/api/device")
+def device_stats():
+    try:
+        resp = requests.get(
+            f"{settings.device_base.rstrip('/')}/api/stats", timeout=3
+        )
+        resp.raise_for_status()
+        return resp.json()
+    except Exception as exc:
+        raise HTTPException(502, f"device stats unavailable: {exc}") from exc
+
+
+@app.get("/api/history")
+def list_history():
+    items = []
+    try:
+        names = sorted(os.listdir(HISTORY_DIR), reverse=True)
+    except FileNotFoundError:
+        names = []
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(HISTORY_DIR, name), encoding="utf-8") as handle:
+                data = json.load(handle)
+            items.append({
+                "job_id": data.get("job_id"),
+                "filename": data.get("filename"),
+                "duration": data.get("duration"),
+                "speakers": data.get("speakers"),
+                "created_at": data.get("created_at"),
+                "summary_head": (data.get("summary") or "")[:120],
+            })
+        except Exception:
+            continue
+    items.sort(key=lambda item: item.get("created_at") or 0, reverse=True)
+    return {"history": items[:50]}
+
+
+@app.get("/api/history/{job_id}")
+def get_history(job_id: str):
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        raise HTTPException(404, "history not found")
+    path = os.path.join(HISTORY_DIR, f"{job_id}.json")
+    if not os.path.isfile(path):
+        raise HTTPException(404, "history not found")
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+@app.get("/api/history/{job_id}/subtitles")
+def get_history_subtitles(job_id: str):
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        raise HTTPException(404, "history not found")
+    path = os.path.join(HISTORY_DIR, f"{job_id}.json")
+    if not os.path.isfile(path):
+        raise HTTPException(404, "history not found")
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    return PlainTextResponse(
+        build_srt(data.get("transcript") or []),
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{job_id}.srt"'},
+    )
 
 
 @app.get("/api/health")
@@ -213,6 +296,10 @@ async def meeting_stream(websocket: WebSocket):
                     await websocket.send_json({"type": "ready"})
                 elif control.get("type") == "stop" and session:
                     await session.stop()
+                    if session.result:
+                        history_id = manager.save_live_history(session.result)
+                        if history_id:
+                            logger.info("live meeting saved to history %s", history_id)
                     break
             elif message.get("bytes") is not None and session:
                 await session.add_audio(message["bytes"])

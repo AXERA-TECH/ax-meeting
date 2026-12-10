@@ -1,0 +1,21 @@
+{
+  "file": "meeting_30min.wav",
+  "duration": 1800.0,
+  "speakers": [
+    "S01",
+    "S02"
+  ],
+  "turns": 261,
+  "timings": {
+    "moss": 194.93,
+    "summary": 11.48,
+    "total": 206.62
+  },
+  "status": "done",
+  "error": null,
+  "wall_seconds": 206.93,
+  "peak_cmm_gib": 36.31,
+  "peak_os_gib": 4.16,
+  "peak_npu_util": 86.0,
+  "peak_cpu_load1": 3.25
+}

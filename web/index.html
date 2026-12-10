@@ -11,7 +11,7 @@
   <div class="logo">AM</div>
   <div class="title">
     <h1>AX Meeting</h1>
-    <small>Qwen3-ASR-1.7B · CPU 说话人区分 · Qwen3.5-4B 纪要</small>
+    <small>MOSS 说话人分离 · Qwen3-ASR 实时字幕 · Qwen3.5-4B 纪要</small>
   </div>
   <div class="header-status">
     <span class="chip" id="asrChip"><i class="dot"></i>ASR</span>
@@ -21,13 +21,13 @@
 </header>
 
 <section class="pipeline" aria-label="Pipeline">
-  <div class="pipe-heading"><b>处理流程</b><small>上传 → 实时转写 → 说话人分离 → 对齐 → 纪要</small></div>
+  <div class="pipe-heading"><b>处理流程</b><small>上传 → 实时字幕 → 说话人分离 → 对齐 → 纪要</small></div>
   <div class="pipe-row">
     <div class="node" id="nodeUpload"><b>上传</b><span>upload</span></div>
     <div class="wire" id="wire1"><i></i><em></em></div>
-    <div class="node" id="nodeAsr"><b>ASR</b><span>qwen3-asr</span></div>
+    <div class="node" id="nodeAsr"><b>字幕</b><span>qwen3-asr</span></div>
     <div class="wire" id="wire2"><i></i><em></em></div>
-    <div class="node" id="nodeSpk"><b>说话人</b><span>diarization</span></div>
+    <div class="node" id="nodeSpk"><b>说话人</b><span>moss</span></div>
     <div class="wire" id="wire3"><i></i><em></em></div>
     <div class="node" id="nodeAlign"><b>对齐</b><span>align</span></div>
     <div class="wire" id="wire4"><i></i><em></em></div>
@@ -39,6 +39,8 @@
   <div class="tabs" role="tablist">
     <button class="tab active" id="tabTranscript" role="tab">实时转写</button>
     <button class="tab" id="tabSummary" role="tab">会议纪要 <span class="badge" id="summaryBadge" hidden>已生成</span></button>
+    <button class="tab" id="tabDevice" role="tab">设备状态</button>
+    <button class="tab" id="tabHistory" role="tab">历史</button>
   </div>
 
   <div class="view active" id="viewTranscript">
@@ -48,6 +50,7 @@
         <div class="actions">
           <button id="summaryBtn" class="primary" disabled>查看纪要 →</button>
           <button id="exportBtn" class="ghost" disabled>导出</button>
+          <button id="exportSrtBtn" class="ghost" disabled>导出 SRT</button>
           <button id="clearBtn" class="ghost">清空</button>
         </div>
       </div>
@@ -55,9 +58,13 @@
         <div class="live-status" id="liveStatusWrap"><span class="dot"></span><span id="liveStatus">实时会议未开始</span></div>
         <div class="live-level"><i id="liveLevel"></i></div>
         <div class="live-actions">
+          <button id="subtitleToggleBtn" class="ghost" aria-pressed="true" title="显示 / 隐藏实时字幕">字幕</button>
           <button id="startLiveBtn" class="primary">开始会议</button>
           <button id="stopLiveBtn" class="danger" disabled>结束会议</button>
         </div>
+      </div>
+      <div class="subtitle-stage" id="subtitleStage" hidden aria-live="polite">
+        <div class="subtitle-lines" id="subtitleLines"></div>
       </div>
       <div class="transcript" id="transcript">
         <div class="empty">
@@ -101,6 +108,7 @@
         <div class="actions">
           <button id="copySummaryBtn" class="ghost" disabled>复制</button>
           <button id="exportSummaryBtn" class="ghost" disabled>导出 Markdown</button>
+          <button id="exportFullBtn" class="ghost" disabled>导出完整 Markdown</button>
         </div>
       </div>
       <div class="summary markdown-body" id="summaryBody">
@@ -109,6 +117,29 @@
         </div>
       </div>
       <div class="meta" id="summaryInfo"></div>
+    </section>
+  </div>
+
+  <div class="view" id="viewDevice">
+    <section class="panel device-panel">
+      <div class="panel-head">
+        <div><b>设备状态</b><small id="deviceMeta">—</small></div>
+      </div>
+      <div class="device-grid" id="deviceGrid">
+        <div class="empty small"><p>读取板端监控中…</p></div>
+      </div>
+    </section>
+  </div>
+
+  <div class="view" id="viewHistory">
+    <section class="panel history-panel">
+      <div class="panel-head">
+        <div><b>历史会议</b><small id="historyMeta">—</small></div>
+        <div class="actions"><button id="refreshHistoryBtn" class="ghost">刷新</button></div>
+      </div>
+      <div class="history-list" id="historyList">
+        <div class="empty small"><p>暂无历史记录</p></div>
+      </div>
     </section>
   </div>
 </div>

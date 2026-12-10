@@ -150,6 +150,54 @@ class MossClient:
             all_segments = self._match_speakers(all_segments, audio, sr)
         return all_segments
 
+    def match_segments(self, segments: list[MossSegment], audio: np.ndarray,
+                       sr: int, centroids: list[np.ndarray],
+                       labels: list[str]) -> tuple[list[MossSegment], list[np.ndarray], list[str]]:
+        """Match per-window MOSS speaker labels to existing global speakers."""
+        if not segments or self.speaker_encoder is None:
+            return segments, centroids, labels
+        wavs: list[np.ndarray] = []
+        for seg in segments:
+            s = int(seg.start * sr)
+            e = int(seg.end * sr)
+            if e - s > int(3.0 * sr):
+                mid = (s + e) // 2
+                s = max(0, mid - int(1.5 * sr))
+                e = min(len(audio), mid + int(1.5 * sr))
+            if e - s < int(0.3 * sr):
+                e = min(len(audio), s + int(0.3 * sr))
+            wavs.append(audio[s:e].astype(np.float32))
+
+        X = self.speaker_encoder.embed(wavs)
+        groups: dict[str, list[int]] = {}
+        for i, seg in enumerate(segments):
+            groups.setdefault(seg.speaker, []).append(i)
+
+        mapping: dict[str, str] = {}
+        for local, idxs in groups.items():
+            centroid = X[idxs].mean(axis=0)
+            centroid /= max(float(np.linalg.norm(centroid)), 1e-9)
+            best_sim = -1.0
+            best_j = -1
+            for j, gc in enumerate(centroids):
+                sim = float(centroid @ gc)
+                if sim > best_sim:
+                    best_sim = sim
+                    best_j = j
+            if best_j >= 0 and best_sim >= settings.moss_speaker_match_threshold:
+                label = labels[best_j]
+                centroids[best_j] = centroids[best_j] + centroid
+                centroids[best_j] /= max(float(np.linalg.norm(centroids[best_j])), 1e-9)
+            else:
+                label = f"S{len(labels) + 1:02d}"
+                centroids.append(centroid)
+                labels.append(label)
+            mapping[local] = label
+
+        for seg in segments:
+            seg.speaker = mapping[seg.speaker]
+        return segments, centroids, labels
+
     def _match_speakers(self, segments: list[MossSegment],
                         audio: np.ndarray, sr: int) -> list[MossSegment]:
         """Map per-chunk MOSS speaker labels to global speaker labels."""

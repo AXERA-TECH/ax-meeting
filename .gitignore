@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 data/uploads/
 data/jobs/
+data/history/
 *.wav
 *.mp3
 *.flac
@@ -10,3 +11,5 @@ data/jobs/
 .DS_Store
 certs/
 models/campplus/*.bin
+tests/ui_*.png
+tests/ui_export.srt

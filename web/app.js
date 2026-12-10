@@ -20,6 +20,21 @@ const summaryInfo = $("summaryInfo");
 const summaryBadge = $("summaryBadge");
 const copySummaryBtn = $("copySummaryBtn");
 const exportSummaryBtn = $("exportSummaryBtn");
+const exportFullBtn = $("exportFullBtn");
+const exportSrtBtn = $("exportSrtBtn");
+const subtitleStage = $("subtitleStage");
+const subtitleLines = $("subtitleLines");
+const subtitleToggleBtn = $("subtitleToggleBtn");
+const tabDevice = $("tabDevice");
+const tabHistory = $("tabHistory");
+const viewDevice = $("viewDevice");
+const viewHistory = $("viewHistory");
+const deviceMeta = $("deviceMeta");
+const deviceGrid = $("deviceGrid");
+const historyMeta = $("historyMeta");
+const historyList = $("historyList");
+const refreshHistoryBtn = $("refreshHistoryBtn");
+let deviceData = null;
 const progressFill = $("progressFill");
 const progressText = $("progressText");
 const statusText = $("statusText");
@@ -38,6 +53,9 @@ let transcriptRendered = false;
 let renderedAsrCount = 0;
 let lastSummary = "";
 let lastSummaryResult = null;
+let subtitleEnabled = true;
+let subtitleQueue = [];
+let speakerOrder = [];
 
 function toast(message, isError = false) {
   toastEl.textContent = message;
@@ -113,6 +131,7 @@ function emptyTranscript() {
     </div>`;
   transcriptMeta.textContent = "等待上传";
   exportBtn.disabled = true;
+  exportSrtBtn.disabled = true;
 }
 
 function appendTurn({ speaker, start, text, color, live = false }) {
@@ -156,6 +175,7 @@ function renderTranscript(transcript, duration, scrollTop = true) {
     transcriptEl.innerHTML = `<div class="empty"><p>没有识别到语音内容。</p></div>`;
     transcriptMeta.textContent = "0 段";
     exportBtn.disabled = true;
+    exportSrtBtn.disabled = true;
     return;
   }
   const speakers = [...new Set(transcript.map((t) => t.speaker))];
@@ -171,7 +191,128 @@ function renderTranscript(transcript, duration, scrollTop = true) {
   }
   transcriptMeta.textContent = `${transcript.length} 段 · ${speakers.length} 位说话人 · ${fmtDuration(duration)}`;
   exportBtn.disabled = false;
+  exportSrtBtn.disabled = true;
   if (scrollTop) transcriptEl.scrollTop = 0;
+}
+
+function renderTranscriptWithTail(transcript, tail, duration, scrollBottom) {
+  const speakers = [...new Set(transcript.map((t) => t.speaker))];
+  const speakerIndex = new Map(speakers.map((s, i) => [s, i]));
+  transcriptEl.innerHTML = "";
+  for (const turn of transcript) {
+    appendTurn({
+      speaker: turn.speaker,
+      start: turn.start,
+      text: turn.text,
+      color: speakerColor(speakerIndex.get(turn.speaker) || 0),
+    });
+  }
+  for (const seg of tail) {
+    appendTurn({
+      speaker: "ASR",
+      start: seg.start,
+      text: seg.text,
+      color: "#4fd6ff",
+      live: true,
+    });
+  }
+  transcriptMeta.textContent =
+    `实时字幕 · ${transcript.length + tail.length} 段 · ` +
+    `${speakers.length} 位说话人 · ${fmtDuration(duration)}`;
+  exportBtn.disabled = false;
+  exportSrtBtn.disabled = true;
+  if (scrollBottom) transcriptEl.scrollTop = transcriptEl.scrollHeight;
+}
+
+// ---------------------------------------------------------------------------
+// Live subtitles
+// ---------------------------------------------------------------------------
+function colorForSpeaker(speaker) {
+  if (!speakerOrder.includes(speaker)) speakerOrder.push(speaker);
+  return speakerColor(speakerOrder.indexOf(speaker));
+}
+
+function renderSubtitleStage() {
+  if (!subtitleQueue.length) {
+    subtitleLines.innerHTML = `<div class="subtitle-empty">开始会议后，实时字幕会显示在这里</div>`;
+    return;
+  }
+  const lines = subtitleQueue.slice(-3);
+  subtitleLines.innerHTML = "";
+  lines.forEach((seg, i) => {
+    const el = document.createElement("div");
+    el.className = "subtitle-line" + (i === lines.length - 1 ? " current" : "");
+    el.style.setProperty("--speaker", colorForSpeaker(seg.speaker));
+    const spk = document.createElement("span");
+    spk.className = "spk";
+    spk.textContent = seg.speaker;
+    const txt = document.createElement("span");
+    txt.className = "txt";
+    txt.textContent = seg.text;
+    const tm = document.createElement("span");
+    tm.className = "tm";
+    tm.textContent = fmtTime(seg.start || 0);
+    el.appendChild(spk);
+    el.appendChild(txt);
+    el.appendChild(tm);
+    subtitleLines.appendChild(el);
+  });
+}
+
+function pushSubtitle(seg) {
+  if (!seg || !seg.text) return;
+  const speaker = seg.speaker || "ASR";
+  const key = `${speaker}|${Math.round((seg.start || 0) * 10)}|${seg.text}`;
+  const last = subtitleQueue[subtitleQueue.length - 1];
+  if (last && last.key === key) return;
+  const normalize = (text) => String(text || "").replace(/[\s，。,.!?！？、;；:：]/g, "");
+  if (last && normalize(last.text) === normalize(seg.text)) {
+    subtitleQueue[subtitleQueue.length - 1] = {
+      speaker, text: seg.text, start: seg.start || 0, key,
+    };
+    renderSubtitleStage();
+    return;
+  }
+  subtitleQueue.push({ speaker, text: seg.text, start: seg.start || 0, key });
+  if (subtitleQueue.length > 8) subtitleQueue.shift();
+  renderSubtitleStage();
+  if (subtitleEnabled) subtitleStage.hidden = false;
+}
+
+function clearSubtitles() {
+  subtitleQueue = [];
+  speakerOrder = [];
+  renderSubtitleStage();
+}
+
+function srtTimestamp(seconds) {
+  const ms = Math.max(0, Math.round((Number(seconds) || 0) * 1000));
+  const h = Math.floor(ms / 3600000);
+  const m = Math.floor((ms % 3600000) / 60000);
+  const s = Math.floor((ms % 60000) / 1000);
+  const mil = ms % 1000;
+  const pad = (n, w = 2) => String(n).padStart(w, "0");
+  return `${pad(h)}:${pad(m)}:${pad(s)},${pad(mil, 3)}`;
+}
+
+function buildSrt(transcript) {
+  return (transcript || []).map((t, i) => {
+    const end = t.end != null && t.end > t.start ? t.end : (t.start || 0) + 3;
+    const speaker = t.speaker ? `${t.speaker}: ` : "";
+    return `${i + 1}\n${srtTimestamp(t.start)} --> ${srtTimestamp(end)}\n${speaker}${t.text}\n`;
+  }).join("\n");
+}
+
+function downloadText(filename, content, mime) {
+  const blob = new Blob([content], { type: mime });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
 function renderMeta(result) {
@@ -207,12 +348,21 @@ function renderMarkdownHtml(raw) {
 }
 
 function switchTab(name) {
-  const summary = name === "summary";
-  tabTranscript.classList.toggle("active", !summary);
-  tabSummary.classList.toggle("active", summary);
-  viewTranscript.classList.toggle("active", !summary);
-  viewSummary.classList.toggle("active", summary);
-  if (summary) renderSummaryView();
+  const isTranscript = name === "transcript";
+  const isSummary = name === "summary";
+  const isDevice = name === "device";
+  const isHistory = name === "history";
+  tabTranscript.classList.toggle("active", isTranscript);
+  tabSummary.classList.toggle("active", isSummary);
+  tabDevice.classList.toggle("active", isDevice);
+  tabHistory.classList.toggle("active", isHistory);
+  viewTranscript.classList.toggle("active", isTranscript);
+  viewSummary.classList.toggle("active", isSummary);
+  viewDevice.classList.toggle("active", isDevice);
+  viewHistory.classList.toggle("active", isHistory);
+  if (isSummary) renderSummaryView();
+  if (isDevice) { renderDevice(); fetchDevice(); }
+  if (isHistory) loadHistory();
 }
 
 function renderSummaryView() {
@@ -262,8 +412,17 @@ function renderPartial(job) {
   }
   if (partial.summary || job.status === "done") enableSummary(job.id);
   if (partial.transcript) {
-    if (!transcriptRendered) {
-      renderTranscript(partial.transcript, currentDuration, true);
+    const tail = (partial.asr_segments || []).filter(
+      (seg) => seg.start >= (partial.duration || 0) - 1.0
+    );
+    const lastTurn = partial.transcript[partial.transcript.length - 1];
+    const key =
+      `${partial.transcript.length}:${partial.duration || 0}:${tail.length}:` +
+      `${tail.length ? tail[tail.length - 1].end : 0}:` +
+      `${lastTurn ? lastTurn.speaker + lastTurn.start + lastTurn.text : ""}`;
+    if (key !== lastPartialKey) {
+      lastPartialKey = key;
+      renderTranscriptWithTail(partial.transcript, tail, currentDuration, true);
       transcriptRendered = true;
     }
     if (partial.summary || job.status === "done") enableSummary(job.id);
@@ -279,6 +438,111 @@ function renderPartial(job) {
     return;
   }
   transcriptEl.innerHTML = `<div class="empty"><p>正在识别，请稍候…</p></div>`;
+}
+
+function renderDevice() {
+  const d = deviceData || {};
+  const load = d.load || {};
+  const mem = d.mem || {};
+  const cmm = d.cmm || {};
+  const npu = d.npu || {};
+  const zones = Array.isArray(d.zones) ? d.zones : [];
+  const maxTemp = zones.length
+    ? Math.max(...zones.map((z) => (z && z.c != null ? z.c : -Infinity)))
+    : null;
+  const gb = (kb) => ((kb || 0) / 1024 / 1024).toFixed(1);
+  const cpuPct = d.cpu_percent ?? (d.cpu && d.cpu.percent) ?? null;
+  deviceMeta.textContent = `更新于 ${new Date().toLocaleTimeString()}`;
+  deviceGrid.innerHTML = `
+    <div class="metric-card"><small>CPU Load (1/5/15)</small><b>${(load["1"] ?? 0).toFixed(2)} / ${(load["5"] ?? 0).toFixed(2)} / ${(load["15"] ?? 0).toFixed(2)}</b></div>
+    <div class="metric-card"><small>CPU 利用率</small><b>${cpuPct != null ? Number(cpuPct).toFixed(1) + "%" : "—"}</b><span class="sub">${d.cpu_cores || 16} 核 · load ${(load["1"] ?? 0).toFixed(2)}</span></div>
+    <div class="metric-card"><small>NPU 利用率</small><b>${npu.util_avg != null ? Number(npu.util_avg).toFixed(1) + "%" : "—"}</b><span class="sub">4 核共享</span></div>
+    <div class="metric-card"><small>OS 内存</small><b>${gb(mem.used_kb)} GB</b><span class="sub">共 ${gb(mem.total_kb)} GB</span></div>
+    <div class="metric-card"><small>CMM 内存</small><b>${gb(cmm.used_kb)} GB</b><span class="sub">共 ${gb(cmm.total_kb)} GB</span></div>
+    <div class="metric-card"><small>SoC 温度</small><b>${maxTemp != null && isFinite(maxTemp) ? Number(maxTemp).toFixed(1) + "°C" : "—"}</b></div>
+    <div class="metric-card"><small>DDR 带宽</small><b>${d.ddr && d.ddr.used_bw_gbps != null ? Number(d.ddr.used_bw_gbps).toFixed(1) + " GB/s" : "—"}</b></div>
+  `;
+}
+
+async function fetchDevice() {
+  try {
+    const r = await fetch("/api/device", { cache: "no-store" });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    deviceData = await r.json();
+    if (viewDevice.classList.contains("active")) renderDevice();
+  } catch (e) {
+    deviceMeta.textContent = "设备状态不可用";
+  }
+}
+
+async function loadHistory() {
+  try {
+    const r = await fetch("/api/history", { cache: "no-store" });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    const items = d.history || [];
+    historyMeta.textContent = `${items.length} 条记录`;
+    if (!items.length) {
+      historyList.innerHTML = `<div class="empty small"><p>暂无历史记录</p></div>`;
+      return;
+    }
+    historyList.innerHTML = "";
+    for (const item of items) {
+      const el = document.createElement("div");
+      el.className = "history-item";
+      const info = document.createElement("div");
+      info.className = "info";
+      const speakers = (item.speakers || []).join("、") || "—";
+    const when = item.created_at
+      ? new Date(item.created_at * 1000).toLocaleString("zh-CN", { hour12: false })
+      : "";
+      info.innerHTML =
+        `<b>${escapeHtml(item.filename || item.job_id || "会议")}</b>` +
+        `<small>${when} · ${item.duration ? fmtDuration(item.duration) : ""} · ${speakers}` +
+        `${item.summary_head ? " · " + escapeHtml(item.summary_head) : ""}</small>`;
+      const btn = document.createElement("button");
+      btn.className = "ghost";
+      btn.textContent = "加载";
+      btn.onclick = () => loadHistoryItem(item.job_id);
+      el.appendChild(info);
+      el.appendChild(btn);
+      historyList.appendChild(el);
+    }
+  } catch (e) {
+    historyMeta.textContent = "加载失败";
+  }
+}
+
+async function loadHistoryItem(id) {
+  try {
+    const r = await fetch(`/api/history/${id}`, { cache: "no-store" });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    lastResult = {
+      filename: d.filename,
+      duration: d.duration || 0,
+      speakers: d.speakers || [],
+      transcript: d.transcript || [],
+      summary: d.summary || "",
+      timings: d.timings || {},
+      warnings: d.warnings || [],
+    };
+    lastSummary = d.summary || "";
+    lastSummaryResult = lastResult;
+    transcriptRendered = true;
+    renderTranscript(lastResult.transcript, lastResult.duration, true);
+    renderMeta(lastResult);
+    summaryBadge.hidden = false;
+    enableSummary(id);
+    renderSummaryView();
+    exportFullBtn.disabled = false;
+    exportSrtBtn.disabled = false;
+    subtitleStage.hidden = true;
+    switchTab("transcript");
+    toast("已加载历史记录");
+  } catch (e) {
+    toast(`加载失败：${e.message}`, true);
+  }
 }
 
 async function health() {
@@ -315,10 +579,14 @@ async function startSampleJob(sample, speakers) {
   summaryBody.innerHTML = `<div class="empty small"><p>完成分析后在这里查看会议纪要。</p></div>`;
   copySummaryBtn.disabled = true;
   exportSummaryBtn.disabled = true;
+  exportFullBtn.disabled = true;
   startBtn.disabled = true;
   summaryBtn.disabled = true;
   summaryBtn.onclick = null;
   exportBtn.disabled = true;
+  exportSrtBtn.disabled = true;
+  clearSubtitles();
+  subtitleStage.hidden = true;
   transcriptEl.innerHTML = `<div class="empty"><p>正在加载示例并启动分析…</p></div>`;
   transcriptMeta.textContent = "启动中…";
   metaEl.innerHTML = "";
@@ -404,10 +672,14 @@ startBtn.addEventListener("click", async () => {
   summaryBody.innerHTML = `<div class="empty small"><p>完成分析后在这里查看会议纪要。</p></div>`;
   copySummaryBtn.disabled = true;
   exportSummaryBtn.disabled = true;
+  exportFullBtn.disabled = true;
   startBtn.disabled = true;
   summaryBtn.disabled = true;
   summaryBtn.onclick = null;
   exportBtn.disabled = true;
+  exportSrtBtn.disabled = true;
+  clearSubtitles();
+  subtitleStage.hidden = true;
   transcriptEl.innerHTML = `<div class="empty"><p>正在上传并分析，请稍候…</p></div>`;
   transcriptMeta.textContent = "上传中…";
   metaEl.innerHTML = "";
@@ -441,6 +713,7 @@ async function poll() {
     renderPartial(job);
     if (job.status === "done") {
       lastResult = job.result;
+      lastResult.filename = job.filename;
       lastSummary = (job.result && job.result.summary) || "";
       lastSummaryResult = job.result;
       summaryBadge.hidden = false;
@@ -449,6 +722,8 @@ async function poll() {
       renderMeta(job.result);
       enableSummary(job.id);
       if (viewSummary.classList.contains("active")) renderSummaryView();
+      exportFullBtn.disabled = false;
+      exportSrtBtn.disabled = !(job.result.transcript || []).length;
       toast("分析完成");
       startBtn.disabled = false;
       return;
@@ -500,11 +775,14 @@ clearBtn.addEventListener("click", () => {
   summaryBody.innerHTML = `<div class="empty small"><p>完成分析后在这里查看会议纪要。</p></div>`;
   copySummaryBtn.disabled = true;
   exportSummaryBtn.disabled = true;
+  exportFullBtn.disabled = true;
   progressFill.style.width = "0%";
   progressText.textContent = "就绪";
   resetPipeline();
   emptyTranscript();
   metaEl.innerHTML = "";
+  clearSubtitles();
+  subtitleStage.hidden = true;
   switchTab("transcript");
 });
 
@@ -528,6 +806,43 @@ exportSummaryBtn.addEventListener("click", () => {
   a.click();
   URL.revokeObjectURL(a.href);
 });
+
+exportSrtBtn.addEventListener("click", () => {
+  if (!lastResult || !(lastResult.transcript || []).length) return;
+  downloadText("ax-meeting-subtitles.srt", buildSrt(lastResult.transcript), "text/plain;charset=utf-8");
+});
+
+exportFullBtn.addEventListener("click", () => {
+  if (!lastResult) return;
+  const lines = [];
+  lines.push(`# ${lastResult.filename || "会议纪要"}`);
+  lines.push("");
+  lines.push(`- 时长：${fmtDuration(lastResult.duration)}`);
+  lines.push(`- 说话人：${(lastResult.speakers || []).join("、") || "—"}`);
+  lines.push("");
+  lines.push("## 会议纪要");
+  lines.push("");
+  lines.push(lastSummary || "（空）");
+  lines.push("");
+  lines.push("## 转写");
+  lines.push("");
+  for (const t of lastResult.transcript || []) {
+    lines.push(`- [${fmtTime(t.start)}] **${t.speaker}**：${t.text}`);
+  }
+  downloadText("ax-meeting-full.md", lines.join("\n"), "text/markdown;charset=utf-8");
+});
+
+subtitleToggleBtn.addEventListener("click", () => {
+  subtitleEnabled = !subtitleEnabled;
+  subtitleToggleBtn.setAttribute("aria-pressed", String(subtitleEnabled));
+  subtitleToggleBtn.classList.toggle("active", subtitleEnabled);
+  subtitleStage.hidden = !subtitleEnabled || (!subtitleQueue.length && !liveActive);
+  if (subtitleEnabled && subtitleQueue.length) renderSubtitleStage();
+});
+
+tabDevice.addEventListener("click", () => switchTab("device"));
+tabHistory.addEventListener("click", () => switchTab("history"));
+refreshHistoryBtn.addEventListener("click", loadHistory);
 
 
 // ---------------------------------------------------------------------------
@@ -621,6 +936,7 @@ function handleLiveMessage(event) {
     renderedAsrCount++;
     transcriptMeta.textContent = `实时会议 · ${renderedAsrCount} 段 · ${fmtDuration(seg.end)}`;
     transcriptEl.scrollTop = transcriptEl.scrollHeight;
+    pushSubtitle({ speaker: "ASR", text: seg.text, start: seg.start });
     return;
   }
 
@@ -637,6 +953,10 @@ function handleLiveMessage(event) {
       timings: {},
       warnings: [],
     };
+    if (data.segments && data.segments.length) {
+      const lastSeg = data.segments[data.segments.length - 1];
+      pushSubtitle(lastSeg);
+    }
     return;
   }
 
@@ -651,6 +971,7 @@ function handleLiveMessage(event) {
   if (data.type === "done") {
     const result = data.result || {};
     lastResult = result;
+    lastResult.filename = lastResult.filename || "实时会议";
     lastSummary = result.summary || "";
     lastSummaryResult = result;
     summaryBadge.hidden = false;
@@ -660,6 +981,11 @@ function handleLiveMessage(event) {
     renderMeta(result);
     enableSummary("live");
     if (viewSummary.classList.contains("active")) renderSummaryView();
+    if (result.transcript && result.transcript.length) {
+      pushSubtitle(result.transcript[result.transcript.length - 1]);
+    }
+    exportFullBtn.disabled = false;
+    exportSrtBtn.disabled = !(result.transcript || []).length;
     cleanupLive();
     setLiveStatus("会议已结束", false);
     toast("实时会议完成，纪要已生成");
@@ -755,6 +1081,10 @@ async function startLive() {
       summaryBtn.disabled = true;
       summaryBtn.onclick = null;
       exportBtn.disabled = true;
+      exportSrtBtn.disabled = true;
+      exportFullBtn.disabled = true;
+      clearSubtitles();
+      subtitleStage.hidden = !subtitleEnabled;
       lastSummary = "";
       lastSummaryResult = null;
       lastPartialKey = "";
@@ -812,3 +1142,7 @@ stopLiveBtn.addEventListener("click", stopLive);
 emptyTranscript();
 health();
 setInterval(health, 15000);
+fetchDevice();
+setInterval(() => {
+  if (viewDevice.classList.contains("active")) fetchDevice();
+}, 5000);

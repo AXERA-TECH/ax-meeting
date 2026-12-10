@@ -23,7 +23,7 @@ async def main() -> None:
         ssl_ctx = ssl.create_default_context()
         ssl_ctx.check_hostname = False
         ssl_ctx.verify_mode = ssl.CERT_NONE
-    async with websockets.connect(uri, ssl=ssl_ctx, max_size=None) as ws:
+    async with websockets.connect(uri, ssl=ssl_ctx, max_size=None, ping_interval=None) as ws:
         await ws.send(json.dumps({"type": "start", "sample_rate": 16000, "num_speakers": num_speakers}))
         ready = json.loads(await ws.recv())
         print("ready:", ready, flush=True)
@@ -31,7 +31,7 @@ async def main() -> None:
         async def send_audio() -> None:
             for i in range(0, len(audio), frame):
                 await ws.send(audio[i : i + frame].tobytes())
-                await asyncio.sleep(0.005)
+                await asyncio.sleep(0.5)
             await ws.send(json.dumps({"type": "stop"}))
             print("stop sent", flush=True)
 

@@ -213,4 +213,79 @@ ASR 和 4B 同时常驻，不做模型切换。
 - 新增 `deploy/moss-td.service`，`ExecStart=/bin/sh run.sh -s 18085`。
 - 已在上海板安装并 `systemctl enable --now moss-td`，状态 enabled/active，开机自启。
 - 三模型常驻 CMM 26.37 GiB（MOSS 16K KV + ASR + 4B），48 GiB 内。
-- 暂无字幕需求：不做 ParaFormer/流式 ASR；实时模式保留录音，结束用 MOSS 出最终稿。
+- 字幕需求已确认（见 2026-12-10）：实时模式保留 2s ASR 字幕 + MOSS 回填，结束用 MOSS 出最终稿。
+
+## 2026-12-10
+
+### 字幕需求确认 + 产品化收尾
+
+用户确认「需要字幕」，在已有实时转写基础上补齐字幕体验和产品功能：
+
+#### 实时字幕
+
+- 新增字幕舞台（`#subtitleStage`）：
+ - 实时阶段显示最近 3 条字幕，最新一条高亮、带说话人颜色和时间。
+ - 2s ASR `partial` 事件立即上屏；每 20s MOSS `transcript` 事件回填 speaker 后替换临时 `ASR` 标签。
+ - 「字幕」按钮可显示/隐藏，默认开启；开始会议时自动清空并显示。
+- 滚动摘要：每 60s 用 Qwen3.5-4B 对当前转写生成一次，发 `summary` 事件；结束时 MOSS 最终稿 + 4B 完整纪要。
+- 实时会议结束自动写入历史（`JobManager.save_live_history`），文件名「实时会议」。
+
+#### 字幕 / 纪要导出
+
+- `app/subtitles.py`：`build_srt()` 生成带说话人标签的 SRT。
+- 新增 API：
+  - `GET /api/meetings/{job_id}/subtitles`
+  - `GET /api/history/{job_id}/subtitles`
+  - `GET /api/history`
+  - `GET /api/history/{job_id}`
+  - `GET /api/device`（代理 tempmon `/api/stats`）
+- 前端新增：
+  - 「导出 SRT」按钮（转写页）
+  - 「导出完整 Markdown」按钮（纪要页，含纪要 + 转写）
+  - 「设备状态」Tab（CPU Load / NPU 利用率 / OS 内存 / CMM 内存 / SoC 温度 / DDR 带宽）
+  - 「历史」Tab（列表 + 加载历史会议）
+
+#### 端口说明
+
+- 上海板 18080 当前被 `qwen3.6-35b-a3b` 占用，会议服务用 **4B 18082**：
+
+```bash
+AX_ASR_BASE=http://10.126.9.246:18081 \
+AX_LLM_BASE=http://10.126.9.246:18082 \
+AX_MOSS_BASE=http://10.126.9.246:18085 \
+AX_USE_MOSS=1 \
+uvicorn app.main:app --host 0.0.0.0 --port 8095
+```
+
+- 如果 35B 下线、4B 回到 18080，把 `AX_LLM_BASE` 改回 18080 即可。
+
+#### 浏览器端到端（Playwright + Chromium 假麦克风）
+
+`tests/test_ui_playwright.py`：
+
+- Chromium `--use-file-for-fake-audio-capture` 直接喂 `meeting_2spk.wav`，走真实
+  `getUserMedia → AudioWorklet → WebSocket` 链路。
+- 验证项：实时字幕行数、结束纪要、SRT 下载、设备卡片、历史列表、console 无 error。
+- 结果：
+
+| 项目 | 结果 |
+|---|---|
+| 实时字幕 | 通过，多行滚动 |
+| 结束纪要 | 通过 |
+| SRT 下载 | `ax-meeting-subtitles.srt`，500 B |
+| 设备状态 | 7 张指标卡 |
+| 历史 | 8 条记录 |
+| console error | 0 |
+
+#### 长会压测
+
+| 音频 | 时长 | 切片数 | 全局 speaker | MOSS | 纪要 | 总计 | CMM 峰值 |
+|---|---:|---:|---|---:|---:|---:|---:|
+| 30min | 1800s | 4 | S01/S02 | 194.93s | 11.48s | **206.62s** | 36.31 GiB |
+| 60min | 3600s | 8 | S01/S02 | 402.06s | 23.77s | **426.18s** | 36.31 GiB |
+
+#### 遗留
+
+- MOSS 长音频切片无 overlap，极端情况可能切词；计划加 1–2s overlap 或 VAD 边界。
+- 真实浏览器麦克风 + HTTPS 证书需要在客户侧 Chrome/Edge 再验一次（假麦克风链路已通）。
+- 字幕样式（字号、双语、说话人颜色）暂未做成可配置。

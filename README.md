@@ -1,12 +1,15 @@
 # AX Meeting
 
-端侧 AI 会议纪要：**Qwen3-ASR-1.7B（AX8860 NPU）+ CPU 说话人区分 + Qwen3.5-4B 纪要**。
+端侧 AI 会议纪要：**MOSS 转写/说话人分离（AX8860 NPU）+ Qwen3-ASR 实时字幕 + Qwen3.5-4B 纪要**。
 
-上传一段会议音频，生成：
+上传一段会议音频，或直接在浏览器里开会：
 
-- 实时转写：Qwen3-ASR 边识别边显示，类似钉钉/腾讯会议
-- 最终转写：MOSS 一次输出「转写 + 说话人 + 时间戳」
-- 结构化会议纪要（摘要 / 行动项 / 待确认），同页 Tab 展示
+- **实时字幕**：Qwen3-ASR 每 2s 出字，MOSS 每 20s 回填说话人，滚动摘要每 60s 更新
+- **最终转写**：MOSS 一次输出「转写 + 说话人 + 时间戳」，长音频自动切片
+- **会议纪要**：摘要 / 行动项 / 待确认，同页 Tab 展示
+- **字幕导出**：SRT（带说话人标签）、完整 Markdown、纯文本
+- **设备状态**：CPU / NPU / OS 内存 / CMM 内存 / SoC 温度 / DDR 带宽
+- **历史会议**：实时会议和上传任务都自动入库，可回看 / 导出
 
 ## 架构
 
@@ -17,11 +20,11 @@
 AX Meeting 后端（FastAPI）
   ├─ 音频加载 / 重采样 / 分段
   ├─ MOSS：转写 + 说话人 + 时间戳（AX8860，18085）
-  ├─ ASR：Qwen3-ASR-1.7B（AX8860，18081，实时字幕/回退）
-  └─ 纪要：Qwen3.5-4B（AX8860，18080）
+  ├─ ASR：Qwen3-ASR-1.7B（AX8860，18081，实时字幕 / 回退）
+  └─ 纪要：Qwen3.5-4B（AX8860，18082）
 ```
 
-两个 NPU 模型同时常驻：Qwen3-ASR-1.7B + Qwen3.5-4B，实测 CMM 约 **9.68 GiB**，不需要切换模型。
+三个模型全部常驻，不做动态加载；当前实测 CMM 约 **36 GiB / 48 GiB**（含其他任务）。
 
 ## 快速开始
 
@@ -33,7 +36,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -U pip
 
-# CPU 版 torch（Resemblyzer 依赖）
+# CPU 版 torch（CAM++ / Silero VAD 依赖）
 pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
 ```
@@ -43,28 +46,25 @@ pip install -r requirements.txt
 
 ### 2. 确认板端服务
 
-- MOSS：`http://10.126.9.246:18085`（`sh run.sh -s 18085`）
-- Qwen3-ASR-1.7B：`http://10.126.9.246:18081`
-- Qwen3.5-4B：`http://10.126.9.246:18080`
+| 服务 | 地址 | 说明 |
+|---|---|---|
+| MOSS-Transcribe-Diarize | `http://10.126.9.246:18085` | systemd `moss-td.service`，开机自启 |
+| Qwen3-ASR-1.7B | `http://10.126.9.246:18081` | 实时字幕 / 回退 |
+| Qwen3.5-4B | `http://10.126.9.246:18082` | 纪要；18080 当前被 35B 占用 |
 
-三个模型全部常驻，CMM 约 15 GiB，不需要 `/switch-to`。
+> 如果 4B 在 18080，把下面的 `AX_LLM_BASE` 改成 `http://10.126.9.246:18080`。
 
-### 3. 板端 MOSS 服务（systemd，可选但推荐）
-
-```bash
-scp deploy/moss-td.service root@10.126.9.246:/etc/systemd/system/moss-td.service
-ssh root@10.126.9.246 'systemctl daemon-reload && systemctl enable --now moss-td'
-```
-
-MOSS 会监听 18085，开机自启；`systemctl status moss-td` 查看状态。
-
-### 4. 启动
+### 3. 启动
 
 ```bash
 cd /home/qtang/workspace/ax-meeting
 source .venv/bin/activate
 OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 \
 AX_ASR_CHUNK_SECONDS=5 \
+AX_ASR_BASE=http://10.126.9.246:18081 \
+AX_LLM_BASE=http://10.126.9.246:18082 \
+AX_MOSS_BASE=http://10.126.9.246:18085 \
+AX_USE_MOSS=1 \
 uvicorn app.main:app --host 0.0.0.0 --port 8095
 ```
 
@@ -74,33 +74,38 @@ uvicorn app.main:app --host 0.0.0.0 --port 8095
 http://10.126.35.46:8095/
 ```
 
+### 4. HTTPS（实时会议需要）
+
+浏览器麦克风权限要求安全上下文，实时会议走：
+
+```text
+https://10.126.35.46:8096/
+```
+
+首次打开会提示自签名证书，选择「高级 → 继续前往」，然后允许麦克风。
+
 ## 使用
+
+### 上传音频
 
 1. 选择会议音频（WAV / FLAC / OGG / MP3，最大 200MB）。
 2. 说话人数量默认「自动」，也可以手动指定 2–5 人。
    - 示例按钮会直接在服务端建任务，不需要下载再上传。
    - 上传自己的文件时会显示上传进度百分比。
 3. 点击「开始分析」。
-4. 分析过程中，转写会实时出现；说话人分离完成后自动按 speaker 重排。
-5. 完成后点「查看纪要」切换到「会议纪要」Tab（同页，不跳转），支持复制 / 导出 Markdown。
+4. 分析过程中，转写会实时出现；MOSS 完成后按 speaker 重排。
+5. 完成后点「查看纪要」切换到「会议纪要」Tab（同页，不跳转）。
+6. 「导出」下载纯文本转写，「导出 SRT」下载带说话人标签的字幕，
+   「导出完整 Markdown」下载纪要 + 转写。
 
-## 实时会议（浏览器 Demo）
-
-实时会议需要 **HTTPS**（浏览器麦克风权限要求）：
-
-```text
-https://10.126.35.46:8096/
-```
-
-首次打开浏览器会提示自签名证书，选择「高级 → 继续前往」，然后允许麦克风。
-
-步骤：
+### 实时会议
 
 1. 打开 `https://10.126.35.46:8096/`
 2. 点「开始会议」
-3. 说话，转写会每 2 秒左右追加一段
-4. 每 15 秒左右自动做一次说话人分离，按 speaker 重排
-5. 点「结束会议」→ 生成纪要 → 切到「会议纪要」Tab
+3. 说话，实时字幕每 2s 左右追加一段，显示当前说话人和时间
+4. 每 20s 左右 MOSS 回填一次说话人，字幕从 ASR 临时标签切换为 S01/S02
+5. 每 60s 左右滚动摘要更新一次，可在「会议纪要」Tab 查看
+6. 点「结束会议」→ MOSS 出最终稿 → 4B 生成纪要 → 自动保存到「历史」
 
 技术链路：
 
@@ -111,9 +116,10 @@ https://10.126.35.46:8096/
   → 服务端 VAD 门控（静音/噪声不送 ASR）
   → 2s 分块 Qwen3-ASR-1.7B
   → partial 事件（实时字幕）
-  → 每 15s Resemblyzer 说话人分离
-  → transcript 事件（speaker 重排）
-  → 结束时 Qwen3.5-4B 生成纪要
+  → 每 20s MOSS 转写最近 60s + CAM++ 跨片 speaker 匹配
+  → transcript 事件（speaker 回填）
+  → 每 60s Qwen3.5-4B 滚动摘要
+  → 结束时 MOSS 最终稿 + 4B 纪要
 ```
 
 > HTTP 的 `http://10.126.35.46:8095/` 仍可用于上传模式；实时会议必须走 HTTPS 8096。
@@ -127,14 +133,21 @@ https://10.126.35.46:8096/
 | GET | `/api/meetings/{job_id}` | 查询任务状态/结果 |
 | GET | `/api/meetings/{job_id}/transcript` | 获取转写 |
 | GET | `/api/meetings/{job_id}/summary` | 获取纪要 |
+| GET | `/api/meetings/{job_id}/subtitles` | 下载 SRT 字幕 |
+| GET | `/api/history` | 历史会议列表 |
+| GET | `/api/history/{job_id}` | 历史会议详情 |
+| GET | `/api/history/{job_id}/subtitles` | 历史会议 SRT 字幕 |
+| GET | `/api/device` | 设备状态（代理 tempmon `/api/stats`） |
 | GET | `/api/health` | 检查 ASR / LLM 服务 |
 | GET | `/api/config` | 当前配置 |
+| WS | `/ws/meeting` | 实时会议：PCM16 音频上行，字幕/纪要事件下行 |
 
 示例：
 
 ```bash
 curl -F file=@meeting.wav -F num_speakers=2 http://127.0.0.1:8095/api/meetings
 curl http://127.0.0.1:8095/api/meetings/<job_id>
+curl -O http://127.0.0.1:8095/api/meetings/<job_id>/subtitles
 ```
 
 ## 配置
@@ -144,31 +157,47 @@ curl http://127.0.0.1:8095/api/meetings/<job_id>
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `AX_ASR_BASE` | `http://10.126.9.246:18081` | Qwen3-ASR-1.7B 地址 |
-| `AX_LLM_BASE` | `http://10.126.9.246:18080` | Qwen3.5-4B 地址 |
+| `AX_LLM_BASE` | `http://10.126.9.246:18080` | Qwen3.5-4B 地址（当前部署用 18082） |
 | `AX_MOSS_BASE` | `http://10.126.9.246:18085` | MOSS 转写/说话人服务 |
+| `AX_DEVICE_BASE` | `http://10.126.9.246:8080` | tempmon 设备监控地址 |
 | `AX_USE_MOSS` | `1` | 是否优先用 MOSS；0 则回退 ASR+CAM++ |
 | `AX_MOSS_MAX_SECONDS` | `540` | MOSS 单次上限，超过自动切片 |
 | `AX_MOSS_CHUNK_SECONDS` | `480` | 长音频切片长度（8 分钟） |
 | `AX_MOSS_SPEAKER_MATCH_THRESHOLD` | `0.65` | 跨片 speaker 匹配阈值 |
-| `AX_ASR_CHUNK_SECONDS` | `15` | ASR 分块秒数；Demo 用 5s |
+| `AX_MOSS_LIVE_INTERVAL` | `20` | 实时会议 MOSS 回填间隔（秒） |
+| `AX_MOSS_LIVE_WINDOW` | `60` | 实时会议 MOSS 回填窗口（秒） |
+| `AX_SUMMARY_INTERVAL` | `60` | 实时会议滚动摘要间隔（秒） |
+| `AX_LIVE_CHUNK_SECONDS` | `2` | 实时 ASR 分块秒数 |
+| `AX_LIVE_DIARIZE_INTERVAL` | `15` | 实时说话人分离间隔（回退模式） |
+| `AX_ASR_CHUNK_SECONDS` | `15` | 上传模式 ASR 分块秒数；Demo 用 5s |
 | `AX_LIVE_VAD_THRESHOLD` | `0.5` | 实时会议 Silero VAD 概率阈值 |
 | `AX_LIVE_SPEECH_RATIO` | `0.15` | 实时会议每个 chunk 的最低语音比例 |
 | `AX_LIVE_MIN_SPEECH_SECONDS` | `0.3` | 实时会议每个 chunk 最少语音秒数 |
 | `AX_LIVE_MIN_RMS` | `0.0005` | 实时会议最低 RMS，过滤静音 |
 | `AX_MAX_UPLOAD_MB` | `200` | 上传大小限制 |
-| `AX_MEETING_DATA_DIR` | `./data` | 上传/数据目录 |
+| `AX_MEETING_DATA_DIR` | `./data` | 上传/历史/数据目录 |
 
 ## 实测
+
+### 上传模式
 
 | 音频 | 时长 | MOSS | 纪要 | 总计 |
 |---|---:|---:|---:|---:|
 | 3 人（中/英/日） | 56.2s | 4.44s | 2.67s | **7.19s** |
 | 2 人（中/英） | 5.18min | 30.15s | 3.49s | **33.70s** |
 | 2 人（中/英） | 20.75min | 130.78s | 9.04s | **140.63s** |
+| 2 人（中/英） | 30min | 194.93s | 11.48s | **206.62s** |
+| 2 人（中/英） | 60min | 402.06s | 23.77s | **426.18s** |
 
-> 实时会议：Qwen3-ASR 出实时字幕，结束时 MOSS 出最终带 speaker 的转写，再由 4B 生成纪要。
+### 实时会议
 
-测试条件：ASR 5s 分块、Qwen3-ASR-1.7B 与 Qwen3.5-4B 同时常驻、宿主 CPU 跑 Resemblyzer。
+| 场景 | 结果 |
+|---|---|
+| 34s / 2 人 | 2s ASR 字幕 17 段；20s MOSS 回填后 2 speakers；滚动摘要 275 字 |
+| 90s / 2 人 | 多轮 transcript 更新 9/10/9/15 turns；滚动摘要 275/245 字；done 15 turns |
+| 浏览器假麦克风 | 实时字幕、结束纪要、SRT 下载、设备/历史页全部通过，无 console error |
+
+测试条件：ASR 2s 分块、Qwen3-ASR-1.7B + Qwen3.5-4B + MOSS 常驻、宿主 CPU 跑 CAM++。
 
 ## 项目结构
 
@@ -176,30 +205,28 @@ curl http://127.0.0.1:8095/api/meetings/<job_id>
 ax-meeting/
 ├── app/
 │   ├── main.py          # FastAPI 入口 / API / WebSocket
-│   ├── streaming.py     # 实时会议会话（实时 ASR + 结束 MOSS 最终稿）
-│   ├── moss.py          # MOSS 客户端 + 输出解析
-│   ├── pipeline.py      # ASR + diarization + align + summary
-│   ├── asr.py           # Qwen3-ASR 客户端
-│   ├── diarization.py   # Resemblyzer + 聚类
+│   ├── streaming.py     # 实时会议（2s ASR + 20s MOSS + 60s 摘要）
+│   ├── moss.py          # MOSS 客户端 / 切片 / 跨片 speaker 匹配
+│   ├── subtitles.py     # SRT 生成
+│   ├── pipeline.py      # 上传模式：MOSS/ASR + diarization + align + summary
+│   ├── diarization.py   # Silero VAD + CAM++ + 谱聚类
 │   ├── align.py         # ASR / speaker 时间对齐
 │   ├── summary.py       # Qwen3.5-4B 纪要
-│   ├── jobs.py          # 任务队列
+│   ├── jobs.py          # 任务队列 + 历史入库
 │   ├── audio.py         # 加载 / 重采样 / 分块
 │   └── config.py        # 环境变量配置
-├── models/
-│   └── campplus/        # CAM++ 说话人模型（权重不入 Git）
+├── models/campplus/     # CAM++ 说话人模型（权重不入 Git）
 ├── web/
-│   ├── index.html       # 同页 Tab：实时转写 / 会议纪要
-│   ├── summary.html     # 可选独立纪要页
-│   ├── app.js           # 转写页逻辑
-│   ├── summary.js       # 纪要页逻辑
+│   ├── index.html       # 4 个 Tab：转写 / 纪要 / 设备 / 历史
+│   ├── app.js           # 实时字幕 / SRT / 导出 / 设备 / 历史
 │   ├── pcm-worklet.js   # 麦克风 PCM16 采集
 │   ├── style.css
 │   └── vendor/          # marked + DOMPurify（本地）
-├── tests/               # 测试音频生成 / pipeline 测试
-├── scripts/run.sh       # HTTP 启动（上传模式）
-├── scripts/run-https.sh # HTTPS 启动（实时会议）
-├── scripts/fetch-models.sh # 下载 CAM++ 权重（新机器）
+├── deploy/moss-td.service
+├── scripts/run.sh       # HTTP 启动
+├── scripts/run-https.sh # HTTPS 启动
+├── scripts/fetch-models.sh
+├── tests/               # 测试音频 / pipeline / WS / Playwright
 └── docs/DEVELOPMENT.md  # 开发记录
 ```
 
@@ -207,18 +234,16 @@ ax-meeting/
 
 - ASR 使用固定长度分块，块边界可能切断词语；后续改为 VAD 分段。
 - 自动说话人数量基于谱聚类特征间隙；3 人以上/相似音色可能少分，可手动指定 2–5 人兜底。
-- 实时会议的说话人分离在结束时统一做（不是每 15s 增量），保证结果稳定。
-- 说话人区分是 CPU Resemblyzer 方案，后续可替换为 MOSS-Transcribe-Diarize。
-- 仅支持上传音频，实时录音/字幕未实现。
+- MOSS 长音频切片目前无 overlap，极端情况可能切词；可加 1–2s overlap 或 VAD 边界。
 - 纪要页用 marked + DOMPurify 渲染 Markdown；暂未做 JSON 结构化解析。
 
 ## 下一步
 
 - [ ] VAD 分段 ASR，改善说话人对齐和断句
-- [ ] MOSS-Transcribe-Diarize adapter（NPU）
-- [ ] 实时录音 / 流式字幕
+- [ ] MOSS 切片 overlap / VAD 边界
 - [ ] 纪要导出 DOCX / PDF
 - [ ] 多用户 / 鉴权 / 任务持久化
+- [ ] 字幕样式（字号、双语、说话人颜色）可配置
 
 ## 致谢
 
