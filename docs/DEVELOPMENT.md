@@ -115,7 +115,7 @@ ASR 和 4B 同时常驻，不做模型切换。
   - 实时字幕先显示未分 speaker 的 ASR，收到 `transcript` 后按 speaker 重排。
 - HTTPS：
   - 浏览器 `getUserMedia` 要求安全上下文。
-  - `scripts/run-https.sh` 生成自签名证书（SAN 含 10.126.35.46），在 8096 端口提供 HTTPS。
+  - `scripts/run-https.sh` 生成自签名证书（SAN 含 <DEV_SERVER_IP>），在 8096 端口提供 HTTPS。
   - 上传模式仍走 HTTP 8095。
 - WebSocket 测试：
   - 34s / 2 人音频，partial 每 2s 一段，transcript 2 speakers，summary + done 正常。
@@ -250,9 +250,9 @@ ASR 和 4B 同时常驻，不做模型切换。
 - 上海板 18080 当前被 `qwen3.6-35b-a3b` 占用，会议服务用 **4B 18082**：
 
 ```bash
-AX_ASR_BASE=http://10.126.9.246:18081 \
-AX_LLM_BASE=http://10.126.9.246:18082 \
-AX_MOSS_BASE=http://10.126.9.246:18085 \
+AX_ASR_BASE=http://<BOARD_IP>:18081 \
+AX_LLM_BASE=http://<BOARD_IP>:18082 \
+AX_MOSS_BASE=http://<BOARD_IP>:18085 \
 AX_USE_MOSS=1 \
 uvicorn app.main:app --host 0.0.0.0 --port 8095
 ```
@@ -305,7 +305,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8095
 
 #### 迁移内容
 
-- 代码同步到 `/mnt/tangqi/ax-meeting`（排除 `.venv`、`data`、测试音频）。
+- 代码同步到 `/opt/ax-meeting`（排除 `.venv`、`data`、测试音频）。
 - 板端 Python 3.13 venv；CPU 版 `torch 2.9.1+cpu` + `torchaudio 2.9.1`，
   避免 PyPI 默认 CUDA 包（会多下 1GB+ 的 nvidia 依赖）。
 - 安装 `websockets`（uvicorn WebSocket 必需，否则 `/ws/meeting` 返回 404）。
@@ -318,8 +318,8 @@ uvicorn app.main:app --host 0.0.0.0 --port 8095
 #### 板端地址
 
 ```text
-HTTP : http://10.126.9.246:8095/
-HTTPS: https://10.126.9.246:8096/
+HTTP : http://<BOARD_IP>:8095/
+HTTPS: https://<BOARD_IP>:8096/
 ```
 
 #### CAM++ 跨片匹配优化

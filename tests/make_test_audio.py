@@ -7,7 +7,10 @@ import soundfile as sf
 from scipy.signal import resample_poly
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SAMPLES = "/home/qtang/workspace/VoxWeft/samples/voices"
+SAMPLES = os.environ.get(
+    "VOXWEFT_SAMPLES",
+    os.path.join(ROOT, "tests", "data", "voices"),
+)
 OUT = os.path.join(ROOT, "tests", "data", "meeting_2spk.wav")
 SR = 16000
 

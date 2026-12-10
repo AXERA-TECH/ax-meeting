@@ -2,10 +2,10 @@
 # One-shot board installation: venv + deps + self-signed HTTPS cert + systemd.
 #
 # Usage:
-#   cd /mnt/tangqi/ax-meeting && bash scripts/install-board.sh
+#   cd <project-dir> && bash scripts/install-board.sh
 #
 # Optional:
-#   AX_PUBLIC_IP=10.126.9.246 bash scripts/install-board.sh
+#   AX_PUBLIC_IP=<BOARD_IP> bash scripts/install-board.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -31,6 +31,10 @@ if [ ! -f certs/cert.pem ] || [ ! -f certs/key.pem ]; then
 fi
 
 cp deploy/ax-meeting.service deploy/ax-meeting-https.service /etc/systemd/system/
+if [ "$PWD" != "/opt/ax-meeting" ]; then
+  mkdir -p /opt
+  ln -sfn "$PWD" /opt/ax-meeting
+fi
 systemctl daemon-reload
 systemctl enable --now ax-meeting.service ax-meeting-https.service
 systemctl --no-pager --lines=0 status ax-meeting.service ax-meeting-https.service || true

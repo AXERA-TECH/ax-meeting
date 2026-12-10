@@ -4,7 +4,8 @@ After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=/mnt/tangqi/MOSS-Transcribe-Diarize-0.9B-AX8860-llama.cpp
+# 安装时替换为 MOSS 仓库实际路径，或创建 /opt/moss-td 软链。
+WorkingDirectory=/opt/moss-td
 Environment=LD_LIBRARY_PATH=/opt/lib:/soc/lib
 ExecStart=/bin/sh run.sh -s 18085
 Restart=on-failure
