@@ -201,8 +201,25 @@ class MossClient:
     def _match_speakers(self, segments: list[MossSegment],
                         audio: np.ndarray, sr: int) -> list[MossSegment]:
         """Map per-chunk MOSS speaker labels to global speaker labels."""
+        groups: dict[tuple[int, str], list[int]] = {}
+        for i, seg in enumerate(segments):
+            groups.setdefault((seg.chunk, seg.speaker), []).append(i)
+
+        # Embedding every turn is expensive on the board's ARM CPU.  A handful
+        # of samples per (chunk, local speaker) is enough to build a stable
+        # centroid for cross-chunk matching.
+        max_samples = max(1, int(settings.moss_speaker_match_samples))
+        sampled: list[int] = []
+        group_samples: dict[tuple[int, str], list[int]] = {}
+        for key, idxs in groups.items():
+            step = max(1, len(idxs) // max_samples)
+            chosen = idxs[::step][:max_samples]
+            group_samples[key] = chosen
+            sampled.extend(chosen)
+
         wavs: list[np.ndarray] = []
-        for seg in segments:
+        for i in sampled:
+            seg = segments[i]
             s = int(seg.start * sr)
             e = int(seg.end * sr)
             if e - s > int(3.0 * sr):
@@ -214,17 +231,15 @@ class MossClient:
             wavs.append(audio[s:e].astype(np.float32))
 
         X = self.speaker_encoder.embed(wavs)
-        groups: dict[tuple[int, str], list[int]] = {}
-        for i, seg in enumerate(segments):
-            groups.setdefault((seg.chunk, seg.speaker), []).append(i)
+        embedding_by_index = {seg_index: X[pos] for pos, seg_index in enumerate(sampled)}
 
         global_centroids: list[np.ndarray] = []
         global_labels: list[str] = []
         mapping: dict[tuple[int, str], str] = {}
 
         for chunk, local in sorted(groups.keys()):
-            idxs = groups[(chunk, local)]
-            centroid = X[idxs].mean(axis=0)
+            idxs = group_samples[(chunk, local)]
+            centroid = np.mean([embedding_by_index[i] for i in idxs], axis=0)
             centroid /= max(float(np.linalg.norm(centroid)), 1e-9)
 
             best_sim = -1.0

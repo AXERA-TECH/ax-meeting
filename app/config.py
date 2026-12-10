@@ -18,6 +18,7 @@ class Settings:
     moss_max_seconds: float = float(os.getenv("AX_MOSS_MAX_SECONDS", "540"))
     moss_chunk_seconds: float = float(os.getenv("AX_MOSS_CHUNK_SECONDS", "480"))
     moss_speaker_match_threshold: float = float(os.getenv("AX_MOSS_SPEAKER_MATCH_THRESHOLD", "0.65"))
+    moss_speaker_match_samples: int = int(os.getenv("AX_MOSS_SPEAKER_MATCH_SAMPLES", "5"))
     moss_live_interval: float = float(os.getenv("AX_MOSS_LIVE_INTERVAL", "20"))
     moss_live_window: float = float(os.getenv("AX_MOSS_LIVE_WINDOW", "60"))
     summary_interval: float = float(os.getenv("AX_SUMMARY_INTERVAL", "60"))

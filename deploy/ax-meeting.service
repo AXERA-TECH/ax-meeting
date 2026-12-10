@@ -1,0 +1,26 @@
+[Unit]
+Description=AX Meeting (HTTP, upload + API)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/mnt/tangqi/ax-meeting
+Environment=PYTHONUNBUFFERED=1
+Environment=OMP_NUM_THREADS=4
+Environment=MKL_NUM_THREADS=4
+Environment=OPENBLAS_NUM_THREADS=4
+Environment=AX_ASR_CHUNK_SECONDS=5
+Environment=AX_LIVE_CHUNK_SECONDS=2
+Environment=AX_LIVE_DIARIZE_INTERVAL=15
+Environment=AX_ASR_BASE=http://127.0.0.1:18081
+Environment=AX_LLM_BASE=http://127.0.0.1:18082
+Environment=AX_MOSS_BASE=http://127.0.0.1:18085
+Environment=AX_DEVICE_BASE=http://127.0.0.1:8080
+Environment=AX_USE_MOSS=1
+ExecStart=/mnt/tangqi/ax-meeting/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8095
+Restart=always
+RestartSec=3
+User=root
+
+[Install]
+WantedBy=multi-user.target

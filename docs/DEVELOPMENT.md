@@ -289,3 +289,64 @@ uvicorn app.main:app --host 0.0.0.0 --port 8095
 - MOSS 长音频切片无 overlap，极端情况可能切词；计划加 1–2s overlap 或 VAD 边界。
 - 真实浏览器麦克风 + HTTPS 证书需要在客户侧 Chrome/Edge 再验一次（假麦克风链路已通）。
 - 字幕样式（字号、双语、说话人颜色）暂未做成可配置。
+
+### 全部服务上板（产品化部署）
+
+用户确认产品化要求：**所有服务必须跑在 AX8860 开发板上**，不能依赖深圳/上海服务器。
+
+#### 现状确认
+
+| 服务 | 之前位置 | 结论 |
+|---|---|---|
+| MOSS-Transcribe-Diarize（18085） | 上海板 | 已在板端 |
+| Qwen3-ASR-1.7B（18081） | 上海板 | 已在板端 |
+| Qwen3.5-4B（18082） | 上海板 | 已在板端 |
+| ax-meeting FastAPI + Web UI | **深圳服务器 tmux** | **不符合，已迁移** |
+
+#### 迁移内容
+
+- 代码同步到 `/mnt/tangqi/ax-meeting`（排除 `.venv`、`data`、测试音频）。
+- 板端 Python 3.13 venv；CPU 版 `torch 2.9.1+cpu` + `torchaudio 2.9.1`，
+  避免 PyPI 默认 CUDA 包（会多下 1GB+ 的 nvidia 依赖）。
+- 安装 `websockets`（uvicorn WebSocket 必需，否则 `/ws/meeting` 返回 404）。
+- 新增 systemd：
+  - `ax-meeting.service`：HTTP 8095（上传 + API）
+  - `ax-meeting-https.service`：HTTPS 8096（实时麦克风）
+  - 均 `enable --now`，开机自启。
+- 新增 `scripts/install-board.sh`：一键 venv + 依赖 + 自签名证书 + systemd。
+
+#### 板端地址
+
+```text
+HTTP : http://10.126.9.246:8095/
+HTTPS: https://10.126.9.246:8096/
+```
+
+#### CAM++ 跨片匹配优化
+
+板端 ARM CPU 跑 CAM++ 很慢：20 分钟音频第一次在板端跑出 **264.15s**
+（MOSS 252.64s 中大部分是 CAM++ embedding），而深圳服务器只要 140s。
+
+优化：`MossClient._match_speakers` 不再对每个转写段做 embedding，而是每个
+`(chunk, local speaker)` 只采样最多 `AX_MOSS_SPEAKER_MATCH_SAMPLES=5` 段，
+用采样段的 embedding 均值做 centroid。
+
+| 音频 | 优化前（板端） | 优化后（板端） |
+|---|---:|---:|
+| 20.75min / 2 人 | 264.15s | **138.82s** |
+
+结果不变：180 turns，S01/S02。
+
+#### 板端验证
+
+| 项目 | 结果 |
+|---|---|
+| 34s / 2 人上传 | MOSS 2.07s + 纪要 2.23s = **4.35s**，S01/S02 |
+| 20.75min / 2 人上传 | MOSS 128.71s + 纪要 9.15s = **138.82s**，180 turns，S01/S02 |
+| 实时会议 WS（34s） | partial 每 2s，transcript 2 speakers，summary 256 字，done 5 turns |
+| Playwright 假麦克风 | 实时字幕、结束纪要、SRT 下载、设备/历史页通过，console error = 0 |
+| 60min / 2 人 | 见下表 |
+
+| 音频 | 时长 | MOSS | 纪要 | 总计 | CMM 峰值 |
+|---|---:|---:|---:|---:|---:|
+| 60min（板端） | 3600s | 377.16s | 16.99s | **398.74s** | 36.31 GiB |

@@ -17,18 +17,31 @@
 浏览器（会议 UI）
   │ HTTP / WebSocket
   ▼
-AX Meeting 后端（FastAPI）
-  ├─ 音频加载 / 重采样 / 分段
-  ├─ MOSS：转写 + 说话人 + 时间戳（AX8860，18085）
-  ├─ ASR：Qwen3-ASR-1.7B（AX8860，18081，实时字幕 / 回退）
-  └─ 纪要：Qwen3.5-4B（AX8860，18082）
+AX8860 板端
+  ├─ AX Meeting 后端（FastAPI，8095 / 8096）
+  │    └─ 音频加载 / 重采样 / 分段
+  ├─ MOSS：转写 + 说话人 + 时间戳（18085）
+  ├─ ASR：Qwen3-ASR-1.7B（18081，实时字幕 / 回退）
+  └─ 纪要：Qwen3.5-4B（18082）
 ```
 
 三个模型全部常驻，不做动态加载；当前实测 CMM 约 **36 GiB / 48 GiB**（含其他任务）。
 
+> **产品化部署：FastAPI 后端、Web UI、MOSS/ASR/4B 全部运行在同一台 AX8860 板端**，
+> 浏览器直接访问板子 IP，不依赖深圳/上海服务器。
+
 ## 快速开始
 
 ### 1. 安装
+
+板端一键安装（推荐，自动创建 venv、安装 CPU 版 torch、生成自签名证书、注册 systemd 服务）：
+
+```bash
+cd /mnt/tangqi/ax-meeting
+bash scripts/install-board.sh
+```
+
+手动安装：
 
 ```bash
 cd /home/qtang/workspace/ax-meeting
@@ -56,6 +69,15 @@ pip install -r requirements.txt
 
 ### 3. 启动
 
+板端已注册 systemd 服务，开机自启：
+
+```bash
+systemctl status ax-meeting.service ax-meeting-https.service
+systemctl restart ax-meeting.service ax-meeting-https.service
+```
+
+手动启动（调试用）：
+
 ```bash
 cd /home/qtang/workspace/ax-meeting
 source .venv/bin/activate
@@ -71,7 +93,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8095
 打开：
 
 ```text
-http://10.126.35.46:8095/
+http://10.126.9.246:8095/
 ```
 
 ### 4. HTTPS（实时会议需要）
@@ -79,7 +101,7 @@ http://10.126.35.46:8095/
 浏览器麦克风权限要求安全上下文，实时会议走：
 
 ```text
-https://10.126.35.46:8096/
+https://10.126.9.246:8096/
 ```
 
 首次打开会提示自签名证书，选择「高级 → 继续前往」，然后允许麦克风。
@@ -100,7 +122,7 @@ https://10.126.35.46:8096/
 
 ### 实时会议
 
-1. 打开 `https://10.126.35.46:8096/`
+1. 打开 `https://10.126.9.246:8096/`
 2. 点「开始会议」
 3. 说话，实时字幕每 2s 左右追加一段，显示当前说话人和时间
 4. 每 20s 左右 MOSS 回填一次说话人，字幕从 ASR 临时标签切换为 S01/S02
@@ -122,7 +144,7 @@ https://10.126.35.46:8096/
   → 结束时 MOSS 最终稿 + 4B 纪要
 ```
 
-> HTTP 的 `http://10.126.35.46:8095/` 仍可用于上传模式；实时会议必须走 HTTPS 8096。
+> HTTP 的 `http://10.126.9.246:8095/` 仍可用于上传模式；实时会议必须走 HTTPS 8096。
 
 ## API
 
@@ -164,6 +186,7 @@ curl -O http://127.0.0.1:8095/api/meetings/<job_id>/subtitles
 | `AX_MOSS_MAX_SECONDS` | `540` | MOSS 单次上限，超过自动切片 |
 | `AX_MOSS_CHUNK_SECONDS` | `480` | 长音频切片长度（8 分钟） |
 | `AX_MOSS_SPEAKER_MATCH_THRESHOLD` | `0.65` | 跨片 speaker 匹配阈值 |
+| `AX_MOSS_SPEAKER_MATCH_SAMPLES` | `5` | 每个切片/说话人参与 CAM++ 匹配的采样段数 |
 | `AX_MOSS_LIVE_INTERVAL` | `20` | 实时会议 MOSS 回填间隔（秒） |
 | `AX_MOSS_LIVE_WINDOW` | `60` | 实时会议 MOSS 回填窗口（秒） |
 | `AX_SUMMARY_INTERVAL` | `60` | 实时会议滚动摘要间隔（秒） |
@@ -186,8 +209,9 @@ curl -O http://127.0.0.1:8095/api/meetings/<job_id>/subtitles
 | 3 人（中/英/日） | 56.2s | 4.44s | 2.67s | **7.19s** |
 | 2 人（中/英） | 5.18min | 30.15s | 3.49s | **33.70s** |
 | 2 人（中/英） | 20.75min | 130.78s | 9.04s | **140.63s** |
+| 2 人（中/英，板端） | 20.75min | 128.71s | 9.15s | **138.82s** |
 | 2 人（中/英） | 30min | 194.93s | 11.48s | **206.62s** |
-| 2 人（中/英） | 60min | 402.06s | 23.77s | **426.18s** |
+| 2 人（中/英，板端） | 60min | 377.16s | 16.99s | **398.74s** |
 
 ### 实时会议
 

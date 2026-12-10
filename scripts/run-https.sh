@@ -3,11 +3,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source .venv/bin/activate
 mkdir -p certs
+PUBLIC_IP="${AX_PUBLIC_IP:-10.126.9.246}"
 if [ ! -f certs/cert.pem ] || [ ! -f certs/key.pem ]; then
   openssl req -x509 -newkey rsa:2048 -nodes \
     -keyout certs/key.pem -out certs/cert.pem -days 365 \
     -subj "/CN=ax-meeting" \
-    -addext "subjectAltName=IP:10.126.35.46,DNS:localhost"
+    -addext "subjectAltName=IP:${PUBLIC_IP},DNS:localhost"
 fi
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
 export MKL_NUM_THREADS="${MKL_NUM_THREADS:-4}"

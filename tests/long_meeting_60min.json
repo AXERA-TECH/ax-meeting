@@ -7,15 +7,15 @@
   ],
   "turns": 522,
   "timings": {
-    "moss": 402.06,
-    "summary": 23.77,
-    "total": 426.18
+    "moss": 377.16,
+    "summary": 16.99,
+    "total": 398.74
   },
   "status": "done",
   "error": null,
-  "wall_seconds": 427.41,
+  "wall_seconds": 399.46,
   "peak_cmm_gib": 36.31,
-  "peak_os_gib": 4.37,
-  "peak_npu_util": 85.0,
-  "peak_cpu_load1": 3.57
+  "peak_os_gib": 7.51,
+  "peak_npu_util": 86.0,
+  "peak_cpu_load1": 3.83
 }

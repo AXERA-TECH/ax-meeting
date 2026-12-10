@@ -1016,7 +1016,7 @@ async function startLive() {
   const secure = location.protocol === "https:" ||
     ["localhost", "127.0.0.1"].includes(location.hostname);
   if (!secure) {
-    toast("实时会议需要 HTTPS，请用 https://10.126.35.46:8096/ 访问", true);
+    toast(`实时会议需要 HTTPS，请用 https://${location.hostname}:8096/ 访问`, true);
     return;
   }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {

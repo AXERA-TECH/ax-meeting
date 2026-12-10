@@ -7,13 +7,14 @@ Usage:
 """
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
 
 import requests
 
-BASE = "http://127.0.0.1:8095"
+BASE = os.environ.get("AX_MEETING_BASE", "http://127.0.0.1:8095")
 
 
 def main() -> None:
