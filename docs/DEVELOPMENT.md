@@ -107,7 +107,7 @@ ASR 和 4B 同时常驻，不做模型切换。
 - 新增 `/ws/meeting` WebSocket：
   - 客户端发送 16kHz PCM16 帧（0.5s）。
   - 服务端每 2s 做一次 Qwen3-ASR 分块转写，发 `partial` 事件。
-  - 每 15s 对累计音频做一次 Resemblyzer 说话人分离，发 `transcript` 事件。
+  - 每 20s 用 MOSS 对最近 60s 做一次说话人回填（早期版本为 15s Resemblyzer），发 `transcript` 事件。
   - 客户端发 `stop` 后，服务端做最终转写/说话人分离/Qwen3.5-4B 纪要，发 `summary` + `done`。
 - 前端新增：
   - `AudioWorklet` 采集麦克风，16kHz PCM16，0.5s 一帧。
