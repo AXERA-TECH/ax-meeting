@@ -207,3 +207,10 @@ ASR 和 4B 同时常驻，不做模型切换。
 - 上传 API 同样通过：speakers S01/S02，180 turns，total 141.3s。
 - 实时结束最终稿：5 turns，2 speakers。
 - 三模型常驻 CMM 15.07 GiB。
+
+### MOSS 服务纳管（systemd）
+
+- 新增 `deploy/moss-td.service`，`ExecStart=/bin/sh run.sh -s 18085`。
+- 已在上海板安装并 `systemctl enable --now moss-td`，状态 enabled/active，开机自启。
+- 三模型常驻 CMM 26.37 GiB（MOSS 16K KV + ASR + 4B），48 GiB 内。
+- 暂无字幕需求：不做 ParaFormer/流式 ASR；实时模式保留录音，结束用 MOSS 出最终稿。

@@ -49,7 +49,16 @@ pip install -r requirements.txt
 
 三个模型全部常驻，CMM 约 15 GiB，不需要 `/switch-to`。
 
-### 3. 启动
+### 3. 板端 MOSS 服务（systemd，可选但推荐）
+
+```bash
+scp deploy/moss-td.service root@10.126.9.246:/etc/systemd/system/moss-td.service
+ssh root@10.126.9.246 'systemctl daemon-reload && systemctl enable --now moss-td'
+```
+
+MOSS 会监听 18085，开机自启；`systemctl status moss-td` 查看状态。
+
+### 4. 启动
 
 ```bash
 cd /home/qtang/workspace/ax-meeting
