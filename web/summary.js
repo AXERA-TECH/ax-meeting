@@ -52,9 +52,14 @@ function renderSummary(raw) {
 function renderMeta(result) {
   if (!result) { metaEl.textContent = ""; return; }
   const timings = result.timings || {};
-  metaEl.textContent =
-    `时长 ${fmtDuration(result.duration)} · 说话人 ${(result.speakers || []).length} 人 · ` +
-    `ASR ${(timings.asr || 0).toFixed(1)}s · 纪要 ${(timings.summary || 0).toFixed(1)}s`;
+  const parts = [
+    `时长 ${fmtDuration(result.duration)}`,
+    `说话人 ${(result.speakers || []).length} 人`,
+  ];
+  if (timings.moss) parts.push(`MOSS ${timings.moss.toFixed(1)}s`);
+  if (timings.asr) parts.push(`ASR ${timings.asr.toFixed(1)}s`);
+  parts.push(`纪要 ${(timings.summary || 0).toFixed(1)}s`);
+  metaEl.textContent = parts.join(" · ");
 }
 
 async function poll() {

@@ -1,6 +1,7 @@
 [Unit]
 Description=AX Meeting (HTTPS, live microphone)
-After=network.target
+After=network.target moss-td.service
+Wants=moss-td.service
 
 [Service]
 Type=simple

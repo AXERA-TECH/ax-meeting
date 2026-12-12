@@ -6,21 +6,20 @@ os.environ.setdefault("MKL_NUM_THREADS", "4")
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")
 os.environ.setdefault("NUMEXPR_NUM_THREADS", "4")
 
+from contextlib import asynccontextmanager
 import json
 import logging
-import os
 import re
-import shutil
 import time
 import uuid
 
 import requests
-import soundfile as sf
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
+from .audio import probe_audio_duration
 from .config import settings
 from .jobs import HISTORY_DIR, JobManager
 from .streaming import LiveSession
@@ -29,7 +28,16 @@ from .subtitles import build_srt
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("ax-meeting")
 
-app = FastAPI(title="AX Meeting", version="0.1.0")
+manager = JobManager()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    manager.warmup()
+    yield
+
+
+app = FastAPI(title="AX Meeting", version="0.1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -37,7 +45,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-manager = JobManager()
 
 UPLOAD_DIR = os.path.join(settings.data_dir, "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
@@ -46,17 +53,12 @@ SAMPLE_FILES = {"meeting_2spk.wav", "meeting_3spk.wav", "meeting_5min.wav"}
 MAX_DURATION = 3 * 3600
 
 
-@app.on_event("startup")
-def startup() -> None:
-    manager.warmup()
-
-
 @app.post("/api/meetings")
 async def create_meeting(file: UploadFile = File(...), num_speakers: int = Form(2)):
     filename = file.filename or "audio"
     ext = os.path.splitext(filename)[1].lower()
     if ext not in ALLOWED:
-        raise HTTPException(400, f"不支持的音频格式：{ext or '未知'}，请上传 WAV/FLAC/OGG/MP3")
+        raise HTTPException(400, f"不支持的音频格式：{ext or '未知'}，请上传 WAV/FLAC/OGG/MP3/M4A/AAC/WEBM")
     job_id = uuid.uuid4().hex
     path = os.path.join(UPLOAD_DIR, f"{job_id}{ext}")
     limit = settings.max_upload_mb * 1024 * 1024
@@ -72,8 +74,7 @@ async def create_meeting(file: UploadFile = File(...), num_speakers: int = Form(
                 if size > limit:
                     raise HTTPException(413, f"文件超过 {settings.max_upload_mb} MB 限制")
                 out.write(chunk)
-        info = sf.info(path)
-        duration = info.frames / info.samplerate if info.samplerate else 0.0
+        duration = probe_audio_duration(path)
         if duration > MAX_DURATION:
             raise HTTPException(413, "音频超过 3 小时限制")
     except HTTPException:
@@ -86,7 +87,7 @@ async def create_meeting(file: UploadFile = File(...), num_speakers: int = Form(
         raise HTTPException(400, f"无法读取音频：{exc}") from exc
 
     n = None if num_speakers <= 0 else num_speakers
-    jid = manager.create(path, n, filename)
+    jid = manager.create(path, n, filename, cleanup_audio=True)
     logger.info("meeting job %s created: %s (%.2fs, speakers=%s)", jid, filename, duration, n)
     return {
         "job_id": jid,
@@ -105,13 +106,9 @@ async def create_meeting_from_sample(sample: str = Form(...), num_speakers: int 
     src = os.path.join(SAMPLES_DIR, sample)
     if not os.path.isfile(src):
         raise HTTPException(404, "sample not found")
-    job_id = uuid.uuid4().hex
-    path = os.path.join(UPLOAD_DIR, f"{job_id}{os.path.splitext(sample)[1]}")
-    shutil.copyfile(src, path)
+    duration = probe_audio_duration(src)
     n = None if num_speakers <= 0 else num_speakers
-    jid = manager.create(path, n, sample)
-    info = sf.info(path)
-    duration = info.frames / info.samplerate if info.samplerate else 0.0
+    jid = manager.create(src, n, sample, cleanup_audio=False)
     logger.info("meeting sample job %s created: %s (%.2fs, speakers=%s)", jid, sample, duration, n)
     return {"job_id": jid, "filename": sample, "duration": round(duration, 2), "num_speakers": n}
 
@@ -161,7 +158,7 @@ def get_subtitles(job_id: str):
     )
 
 
-_health_cache = {"time": 0.0, "asr": False, "llm": False}
+_health_cache = {"time": 0.0, "asr": False, "llm": False, "moss": False}
 
 
 def _check_model(url: str) -> bool:
@@ -222,6 +219,15 @@ def get_history(job_id: str):
         return json.load(handle)
 
 
+@app.delete("/api/history/{job_id}")
+def delete_history(job_id: str):
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        raise HTTPException(404, "history not found")
+    if not manager.delete_history(job_id):
+        raise HTTPException(404, "history not found")
+    return {"deleted": job_id}
+
+
 @app.get("/api/history/{job_id}/subtitles")
 def get_history_subtitles(job_id: str):
     if not re.fullmatch(r"[0-9a-f]{32}", job_id):
@@ -246,12 +252,16 @@ def health():
             "time": now,
             "asr": _check_model(settings.asr_base),
             "llm": _check_model(settings.llm_base),
+            "moss": manager.pipeline.moss.available(force=True) if settings.use_moss else False,
         })
     return {
         "asr": _health_cache["asr"],
         "llm": _health_cache["llm"],
+        "moss": _health_cache["moss"],
+        "use_moss": settings.use_moss,
         "asr_base": settings.asr_base,
         "llm_base": settings.llm_base,
+        "moss_base": settings.moss_base,
     }
 
 
@@ -260,6 +270,7 @@ def config():
     return {
         "asr_model": settings.asr_model,
         "llm_model": settings.llm_model,
+        "use_moss": settings.use_moss,
         "chunk_seconds": settings.chunk_seconds,
         "max_upload_mb": settings.max_upload_mb,
         "sample_rate": settings.sample_rate,
@@ -271,6 +282,7 @@ async def meeting_stream(websocket: WebSocket):
     """Live meeting: client sends 16 kHz PCM16 frames, server streams events."""
     await websocket.accept()
     session: LiveSession | None = None
+    saved = False
     try:
         while True:
             message = await websocket.receive()
@@ -288,8 +300,8 @@ async def meeting_stream(websocket: WebSocket):
                         llm=manager.pipeline.llm,
                         send=websocket.send_json,
                         num_speakers=control.get("num_speakers") or None,
-                        chunk_seconds=float(os.environ.get("AX_LIVE_CHUNK_SECONDS", "2")),
-                        diarize_interval=float(os.environ.get("AX_LIVE_DIARIZE_INTERVAL", "15")),
+                        chunk_seconds=settings.live_chunk_seconds,
+                        diarize_interval=settings.live_diarize_interval,
                         sample_rate=int(control.get("sample_rate") or 16000),
                         moss=manager.pipeline.moss,
                     )
@@ -298,6 +310,7 @@ async def meeting_stream(websocket: WebSocket):
                     await session.stop()
                     if session.result:
                         history_id = manager.save_live_history(session.result)
+                        saved = True
                         if history_id:
                             logger.info("live meeting saved to history %s", history_id)
                     break
@@ -305,15 +318,32 @@ async def meeting_stream(websocket: WebSocket):
                 await session.add_audio(message["bytes"])
     except WebSocketDisconnect:
         pass
+    except Exception as exc:
+        logger.exception("live meeting websocket error")
+        if session and not session.closed:
+            await session._emit({"type": "error", "message": str(exc)})
     finally:
         if session:
             session.closed = True
+            for task in (session._moss_task, session._summary_task):
+                if task and not task.done():
+                    task.cancel()
+            if not saved:
+                snapshot = session.snapshot_result()
+                if snapshot:
+                    history_id = manager.save_live_history(snapshot, filename="实时会议（中断恢复）")
+                    if history_id:
+                        logger.info("interrupted live meeting recovered to history %s", history_id)
 
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 SAMPLES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "data")
+
+
 @app.get("/samples/{filename}")
 def sample(filename: str):
+    if filename not in SAMPLE_FILES:
+        raise HTTPException(404, "sample not found")
     path = os.path.join(SAMPLES_DIR, filename)
     if not os.path.isfile(path):
         raise HTTPException(404, "sample not found")

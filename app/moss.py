@@ -3,7 +3,10 @@ from __future__ import annotations
 import base64
 import io
 import re
+import threading
+import time
 from dataclasses import dataclass
+from typing import Callable
 
 import numpy as np
 import requests
@@ -51,21 +54,38 @@ class MossClient:
     """
 
     def __init__(self, base_url: str | None = None, timeout: float = 900.0,
-                 speaker_encoder=None):
+                 speaker_encoder=None, health_ttl: float | None = None):
         self.base_url = (base_url or settings.moss_base).rstrip("/")
         self.timeout = timeout
         self.speaker_encoder = speaker_encoder
-        self._session = requests.Session()
-        self._available: bool | None = None
+        self.health_ttl = settings.moss_health_ttl if health_ttl is None else float(health_ttl)
+        self._local = threading.local()
+        self._avail_lock = threading.Lock()
+        self._available: bool = False
+        self._available_at: float = 0.0
 
-    def available(self) -> bool:
-        if self._available is None:
+    def _get_session(self) -> requests.Session:
+        session = getattr(self._local, "session", None)
+        if session is None:
+            session = requests.Session()
+            self._local.session = session
+        return session
+
+    def available(self, force: bool = False) -> bool:
+        now = time.time()
+        if not force and self._available_at and (now - self._available_at) < self.health_ttl:
+            return self._available
+        with self._avail_lock:
+            now = time.time()
+            if not force and self._available_at and (now - self._available_at) < self.health_ttl:
+                return self._available
             try:
-                resp = self._session.get(f"{self.base_url}/health", timeout=3)
+                resp = self._get_session().get(f"{self.base_url}/health", timeout=3)
                 self._available = resp.status_code == 200
             except Exception:
                 self._available = False
-        return bool(self._available)
+            self._available_at = now
+            return self._available
 
     @staticmethod
     def _wav_base64(audio: np.ndarray, sr: int) -> str:
@@ -112,27 +132,62 @@ class MossClient:
                 },
             ],
         }
-        resp = self._session.post(
+        resp = self._get_session().post(
             f"{self.base_url}/v1/chat/completions", json=payload, timeout=self.timeout
         )
         resp.raise_for_status()
         content = resp.json()["choices"][0]["message"]["content"]
         return self.parse(content)
 
-    def transcribe_audio(self, audio: np.ndarray, sr: int) -> list[MossSegment]:
+    def _plan_chunks(self, audio: np.ndarray, sr: int) -> list[tuple[int, int]]:
+        """Plan chunk sample boundaries, preferring VAD silence points near chunk end."""
+        n = len(audio)
+        chunk_samples = max(1, int(settings.moss_chunk_seconds * sr))
+        min_tail = max(1, int(0.3 * sr))
+        search_window_s = min(30.0, settings.moss_chunk_seconds * 0.25)
+        bounds: list[tuple[int, int]] = []
+        start = 0
+        while start < n:
+            if n - start <= chunk_samples:
+                if n - start >= min_tail or not bounds:
+                    bounds.append((start, n))
+                break
+            target_end = start + chunk_samples
+            end = target_end
+            if self.speaker_encoder is not None and hasattr(self.speaker_encoder, "find_silence_split"):
+                target_s = target_end / sr
+                search_start_s = max(start / sr + 10.0, target_s - search_window_s)
+                if search_start_s < target_s:
+                    split_s = self.speaker_encoder.find_silence_split(
+                        audio, sr, search_start_s, target_s
+                    )
+                    candidate = int(round(split_s * sr))
+                    if start + min_tail < candidate <= target_end:
+                        end = candidate
+            bounds.append((start, end))
+            start = end
+        return bounds
+
+    def transcribe_audio(
+        self,
+        audio: np.ndarray,
+        sr: int,
+        progress_cb: Callable[[int, int], None] | None = None,
+    ) -> list[MossSegment]:
         """Transcribe arbitrary-length audio, chunking at MOSS's limit."""
+        if audio.size == 0:
+            return []
         duration = len(audio) / sr
         if duration <= settings.moss_max_seconds:
-            return self.transcribe(audio, sr)
+            segs = self.transcribe(audio, sr)
+            if progress_cb:
+                progress_cb(1, 1)
+            return segs
 
-        chunk_samples = max(1, int(settings.moss_chunk_seconds * sr))
+        bounds = self._plan_chunks(audio, sr)
+        total = len(bounds)
         all_segments: list[MossSegment] = []
-        chunk_index = 0
-        start = 0
-        while start < len(audio):
-            end = min(len(audio), start + chunk_samples)
-            if end - start < int(1.0 * sr):
-                break
+        for chunk_index, (start, end) in enumerate(bounds):
             for seg in self.transcribe(audio[start:end], sr):
                 all_segments.append(
                     MossSegment(
@@ -143,39 +198,69 @@ class MossClient:
                         chunk_index,
                     )
                 )
-            chunk_index += 1
-            start = end
+            if progress_cb:
+                progress_cb(chunk_index + 1, total)
 
         if self.speaker_encoder is not None and len(all_segments) > 1:
             all_segments = self._match_speakers(all_segments, audio, sr)
         return all_segments
 
-    def match_segments(self, segments: list[MossSegment], audio: np.ndarray,
-                       sr: int, centroids: list[np.ndarray],
-                       labels: list[str]) -> tuple[list[MossSegment], list[np.ndarray], list[str]]:
-        """Match per-window MOSS speaker labels to existing global speakers."""
-        if not segments or self.speaker_encoder is None:
-            return segments, centroids, labels
-        wavs: list[np.ndarray] = []
-        for seg in segments:
-            s = int(seg.start * sr)
-            e = int(seg.end * sr)
-            if e - s > int(3.0 * sr):
-                mid = (s + e) // 2
-                s = max(0, mid - int(1.5 * sr))
-                e = min(len(audio), mid + int(1.5 * sr))
+    @staticmethod
+    def _extract_segment_wav(audio: np.ndarray, sr: int, start_s: float, end_s: float) -> np.ndarray:
+        n = len(audio)
+        s = max(0, min(n, int(start_s * sr)))
+        e = max(s, min(n, int(end_s * sr)))
+        if e - s > int(3.0 * sr):
+            mid = (s + e) // 2
+            s = max(0, mid - int(1.5 * sr))
+            e = min(n, mid + int(1.5 * sr))
+        if e - s < int(0.3 * sr):
+            e = min(n, s + int(0.3 * sr))
             if e - s < int(0.3 * sr):
-                e = min(len(audio), s + int(0.3 * sr))
-            wavs.append(audio[s:e].astype(np.float32))
+                s = max(0, e - int(0.3 * sr))
+        return audio[s:e].astype(np.float32)
 
-        X = self.speaker_encoder.embed(wavs)
+    def match_segments(
+        self,
+        segments: list[MossSegment],
+        audio: np.ndarray,
+        sr: int,
+        centroids: list[np.ndarray],
+        labels: list[str],
+        audio_offset: float = 0.0,
+    ) -> tuple[list[MossSegment], list[np.ndarray], list[str]]:
+        """Match per-window MOSS speaker labels to existing global speakers."""
+        if not segments or self.speaker_encoder is None or audio.size == 0:
+            return segments, centroids, labels
+
         groups: dict[str, list[int]] = {}
         for i, seg in enumerate(segments):
             groups.setdefault(seg.speaker, []).append(i)
 
-        mapping: dict[str, str] = {}
+        # Sample at most moss_speaker_match_samples segments per local speaker
+        # to keep ARM CPU CAM++ latency low during rolling live updates.
+        max_samples = max(1, int(settings.moss_speaker_match_samples))
+        sampled: list[int] = []
+        group_samples: dict[str, list[int]] = {}
         for local, idxs in groups.items():
-            centroid = X[idxs].mean(axis=0)
+            step = max(1, len(idxs) // max_samples)
+            chosen = idxs[::step][:max_samples]
+            group_samples[local] = chosen
+            sampled.extend(chosen)
+
+        wavs = [
+            self._extract_segment_wav(
+                audio, sr, segments[i].start - audio_offset, segments[i].end - audio_offset
+            )
+            for i in sampled
+        ]
+        X = self.speaker_encoder.embed(wavs)
+        embedding_by_index = {seg_index: X[pos] for pos, seg_index in enumerate(sampled)}
+
+        mapping: dict[str, str] = {}
+        for local in sorted(groups.keys()):
+            idxs = group_samples[local]
+            centroid = np.mean([embedding_by_index[i] for i in idxs], axis=0)
             centroid /= max(float(np.linalg.norm(centroid)), 1e-9)
             best_sim = -1.0
             best_j = -1
@@ -217,19 +302,10 @@ class MossClient:
             group_samples[key] = chosen
             sampled.extend(chosen)
 
-        wavs: list[np.ndarray] = []
-        for i in sampled:
-            seg = segments[i]
-            s = int(seg.start * sr)
-            e = int(seg.end * sr)
-            if e - s > int(3.0 * sr):
-                mid = (s + e) // 2
-                s = max(0, mid - int(1.5 * sr))
-                e = min(len(audio), mid + int(1.5 * sr))
-            if e - s < int(0.3 * sr):
-                e = min(len(audio), s + int(0.3 * sr))
-            wavs.append(audio[s:e].astype(np.float32))
-
+        wavs = [
+            self._extract_segment_wav(audio, sr, segments[i].start, segments[i].end)
+            for i in sampled
+        ]
         X = self.speaker_encoder.embed(wavs)
         embedding_by_index = {seg_index: X[pos] for pos, seg_index in enumerate(sampled)}
 

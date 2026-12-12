@@ -38,6 +38,7 @@ let deviceData = null;
 const progressFill = $("progressFill");
 const progressText = $("progressText");
 const statusText = $("statusText");
+const mossChip = $("mossChip");
 const asrChip = $("asrChip");
 const llmChip = $("llmChip");
 const toastEl = $("toast");
@@ -94,6 +95,16 @@ function setStage(stage, progress, message) {
   progressText.textContent = `${message || stage} · ${p}%`;
 
   resetPipeline();
+  if (stage === "moss") {
+    $("nodeUpload").classList.add("done");
+    $("wire1").classList.add("done");
+    $("nodeAsr").classList.add("active");
+    $("wire2").classList.add("active");
+    $("nodeSpk").classList.add("active");
+    $("wire3").classList.add("active");
+    return;
+  }
+
   const order = ["upload", "asr", "diarization", "align", "summary", "done"];
   const idx = order.indexOf(stage);
   const doneThrough = (name) => {
@@ -127,7 +138,7 @@ function emptyTranscript() {
     <div class="empty">
       <div class="empty-logo">AM</div>
       <p>上传一段会议音频，实时查看转写，分析完成后生成会议纪要。</p>
-      <p class="hint">支持 WAV / FLAC / OGG / MP3，单文件最大 200MB。</p>
+      <p class="hint">支持 WAV / FLAC / OGG / MP3 / M4A / AAC / WEBM，单文件最大 200MB。</p>
     </div>`;
   transcriptMeta.textContent = "等待上传";
   exportBtn.disabled = true;
@@ -190,8 +201,9 @@ function renderTranscript(transcript, duration, scrollTop = true) {
     });
   }
   transcriptMeta.textContent = `${transcript.length} 段 · ${speakers.length} 位说话人 · ${fmtDuration(duration)}`;
-  exportBtn.disabled = false;
-  exportSrtBtn.disabled = true;
+  const hasExportable = !!(lastResult && lastResult.transcript && lastResult.transcript.length);
+  exportBtn.disabled = !hasExportable;
+  exportSrtBtn.disabled = !hasExportable;
   if (scrollTop) transcriptEl.scrollTop = 0;
 }
 
@@ -219,8 +231,9 @@ function renderTranscriptWithTail(transcript, tail, duration, scrollBottom) {
   transcriptMeta.textContent =
     `实时字幕 · ${transcript.length + tail.length} 段 · ` +
     `${speakers.length} 位说话人 · ${fmtDuration(duration)}`;
-  exportBtn.disabled = false;
-  exportSrtBtn.disabled = true;
+  const hasExportable = !!(lastResult && lastResult.transcript && lastResult.transcript.length);
+  exportBtn.disabled = !hasExportable;
+  exportSrtBtn.disabled = !hasExportable;
   if (scrollBottom) transcriptEl.scrollTop = transcriptEl.scrollHeight;
 }
 
@@ -319,16 +332,17 @@ function renderMeta(result) {
   if (!result) { metaEl.innerHTML = ""; return; }
   const timings = result.timings || {};
   const warnings = result.warnings && result.warnings.length
-    ? result.warnings.map((w) => `<div class="warn">⚠ ${w}</div>`).join("")
+    ? result.warnings.map((w) => `<div class="warn">⚠ ${escapeHtml(w)}</div>`).join("")
     : "";
   const timingParts = [];
   if (timings.moss) timingParts.push(`<b>MOSS：</b>${timings.moss.toFixed(1)}s`);
   if (timings.asr) timingParts.push(`<b>ASR：</b>${timings.asr.toFixed(1)}s`);
   if (timings.diarization) timingParts.push(`<b>说话人：</b>${timings.diarization.toFixed(1)}s`);
   timingParts.push(`<b>纪要：</b>${(timings.summary || 0).toFixed(1)}s`);
+  const speakersText = (result.speakers || []).map((s) => escapeHtml(s)).join("、") || "—";
   metaEl.innerHTML = `
     <div><b>音频时长：</b>${fmtDuration(result.duration)}</div>
-    <div><b>说话人：</b>${(result.speakers || []).join("、") || "—"}</div>
+    <div><b>说话人：</b>${speakersText}</div>
     <div>${timingParts.join(" · ")}</div>
     ${warnings}`;
 }
@@ -492,20 +506,28 @@ async function loadHistory() {
       el.className = "history-item";
       const info = document.createElement("div");
       info.className = "info";
-      const speakers = (item.speakers || []).join("、") || "—";
-    const when = item.created_at
-      ? new Date(item.created_at * 1000).toLocaleString("zh-CN", { hour12: false })
-      : "";
+      const speakers = (item.speakers || []).map((s) => escapeHtml(s)).join("、") || "—";
+      const when = item.created_at
+        ? new Date(item.created_at * 1000).toLocaleString("zh-CN", { hour12: false })
+        : "";
       info.innerHTML =
         `<b>${escapeHtml(item.filename || item.job_id || "会议")}</b>` +
-        `<small>${when} · ${item.duration ? fmtDuration(item.duration) : ""} · ${speakers}` +
+        `<small>${escapeHtml(when)} · ${item.duration ? fmtDuration(item.duration) : ""} · ${speakers}` +
         `${item.summary_head ? " · " + escapeHtml(item.summary_head) : ""}</small>`;
+      const actions = document.createElement("div");
+      actions.className = "history-actions";
       const btn = document.createElement("button");
       btn.className = "ghost";
       btn.textContent = "加载";
       btn.onclick = () => loadHistoryItem(item.job_id);
+      const delBtn = document.createElement("button");
+      delBtn.className = "ghost danger-ghost";
+      delBtn.textContent = "删除";
+      delBtn.onclick = () => deleteHistoryItem(item.job_id, item.filename || item.job_id);
+      actions.appendChild(btn);
+      actions.appendChild(delBtn);
       el.appendChild(info);
-      el.appendChild(btn);
+      el.appendChild(actions);
       historyList.appendChild(el);
     }
   } catch (e) {
@@ -545,20 +567,40 @@ async function loadHistoryItem(id) {
   }
 }
 
+async function deleteHistoryItem(id, label) {
+  if (!confirm(`确定删除历史记录「${label}」吗？`)) return;
+  try {
+    const r = await fetch(`/api/history/${id}`, { method: "DELETE" });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    toast("已删除历史记录");
+    loadHistory();
+  } catch (e) {
+    toast(`删除失败：${e.message}`, true);
+  }
+}
+
 async function health() {
   try {
     const r = await fetch("/api/health", { cache: "no-store" });
     const d = await r.json();
+    if (mossChip) {
+      mossChip.hidden = d.use_moss === false;
+      mossChip.classList.toggle("on", !!d.moss);
+    }
     asrChip.classList.toggle("on", !!d.asr);
     llmChip.classList.toggle("on", !!d.llm);
-    if (d.asr && d.llm) {
+    if (d.asr && d.llm && (!d.use_moss || d.moss)) {
       statusText.textContent = "服务就绪";
       statusText.style.color = "";
+    } else if (d.asr && d.llm && d.use_moss && !d.moss) {
+      statusText.textContent = "MOSS 离线（回退模式）";
+      statusText.style.color = "var(--amber)";
     } else {
       statusText.textContent = "服务未就绪";
       statusText.style.color = "var(--danger)";
     }
   } catch (e) {
+    if (mossChip) mossChip.classList.remove("on");
     asrChip.classList.remove("on");
     llmChip.classList.remove("on");
     statusText.textContent = "无法连接后端";
@@ -1042,13 +1084,14 @@ async function startLive() {
     audioContext = new AudioContext({ sampleRate: 16000 });
     await audioContext.audioWorklet.addModule("/pcm-worklet.js");
     workletNode = new AudioWorkletNode(audioContext, "pcm-capture", { outputChannelCount: [1] });
+    const frameSamples = Math.max(1600, Math.round((audioContext.sampleRate || 16000) * 0.5));
     workletNode.port.onmessage = (event) => {
       const pcm16 = new Int16Array(event.data);
       updateLiveLevel(pcm16);
       pcmAccum = mergeInt16(pcmAccum, pcm16);
-      while (pcmAccum.length >= 8000) {
-        const frame = pcmAccum.slice(0, 8000);
-        pcmAccum = pcmAccum.slice(8000);
+      while (pcmAccum.length >= frameSamples) {
+        const frame = pcmAccum.slice(0, frameSamples);
+        pcmAccum = pcmAccum.slice(frameSamples);
         sendLiveAudio(frame);
       }
     };

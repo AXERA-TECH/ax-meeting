@@ -47,25 +47,38 @@ class MeetingPipeline:
         speakers: list[str] = []
 
         use_moss = settings.use_moss and self.moss.available()
+        moss_ok = False
 
         if use_moss:
             report("moss", 20, "MOSS 转写 + 说话人分离")
             t0 = time.time()
-            moss_segments = self.moss.transcribe_audio(audio, sr)
-            timings["moss"] = round(time.time() - t0, 2)
-            if not moss_segments:
-                raise RuntimeError("MOSS 未返回转写结果")
-            transcript = merge_turns([seg.as_dict() for seg in moss_segments])
-            speakers = sorted({turn["speaker"] for turn in transcript})
-            asr_segment_dicts = [seg.as_dict() for seg in moss_segments]
-            speaker_segment_dicts = [
-                {"start": seg.start, "end": seg.end, "speaker": seg.speaker}
-                for seg in moss_segments
-            ]
-            if partial_cb:
-                partial_cb({"transcript": transcript, "speakers": speakers})
-        else:
-            if settings.use_moss:
+            try:
+                def on_moss_progress(done: int, total: int) -> None:
+                    pct = 20 + int(done / max(1, total) * 48)
+                    report("moss", pct, f"MOSS 切片 {done}/{total}")
+
+                moss_segments = self.moss.transcribe_audio(
+                    audio, sr, progress_cb=on_moss_progress
+                )
+                timings["moss"] = round(time.time() - t0, 2)
+                if not moss_segments:
+                    raise RuntimeError("MOSS 未返回转写结果")
+                transcript = merge_turns([seg.as_dict() for seg in moss_segments])
+                speakers = sorted({turn["speaker"] for turn in transcript})
+                asr_segment_dicts = [seg.as_dict() for seg in moss_segments]
+                speaker_segment_dicts = [
+                    {"start": seg.start, "end": seg.end, "speaker": seg.speaker}
+                    for seg in moss_segments
+                ]
+                if partial_cb:
+                    partial_cb({"transcript": transcript, "speakers": speakers})
+                moss_ok = True
+            except Exception as exc:
+                logger.exception("MOSS failed, falling back to ASR+CAM++")
+                warnings.append(f"MOSS 转写失败，已回退 ASR+CAM++：{exc}")
+
+        if not moss_ok:
+            if settings.use_moss and not use_moss:
                 warnings.append("MOSS 服务不可用，已回退 ASR+CAM++")
 
             report("asr", 10, "ASR 转写中")

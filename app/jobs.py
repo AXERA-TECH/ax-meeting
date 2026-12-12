@@ -27,7 +27,13 @@ class JobManager:
         threading.Thread(target=self.pipeline.diarizer._get_pipeline, daemon=True).start()
         threading.Thread(target=self.pipeline.diarizer._get_vad, daemon=True).start()
 
-    def create(self, audio_path: str, num_speakers: int | None, filename: str) -> str:
+    def create(
+        self,
+        audio_path: str,
+        num_speakers: int | None,
+        filename: str,
+        cleanup_audio: bool = True,
+    ) -> str:
         job_id = uuid.uuid4().hex
         job = {
             "id": job_id,
@@ -46,8 +52,23 @@ class JobManager:
         }
         with self.lock:
             self.jobs[job_id] = job
-        self.executor.submit(self._run, job_id, audio_path, num_speakers)
+            self._evict_locked()
+        self.executor.submit(self._run, job_id, audio_path, num_speakers, cleanup_audio)
         return job_id
+
+    def _evict_locked(self) -> None:
+        limit = max(10, settings.max_jobs_in_memory)
+        if len(self.jobs) <= limit:
+            return
+        finished = [
+            (j.get("finished_at") or j.get("created_at") or 0.0, jid)
+            for jid, j in self.jobs.items()
+            if j.get("status") in ("done", "error")
+        ]
+        finished.sort()
+        excess = len(self.jobs) - limit
+        for _, jid in finished[:excess]:
+            self.jobs.pop(jid, None)
 
     def _update(self, job_id: str, **kwargs) -> None:
         with self.lock:
@@ -55,7 +76,13 @@ class JobManager:
             if job:
                 job.update(kwargs)
 
-    def _run(self, job_id: str, audio_path: str, num_speakers: int | None) -> None:
+    def _run(
+        self,
+        job_id: str,
+        audio_path: str,
+        num_speakers: int | None,
+        cleanup_audio: bool = True,
+    ) -> None:
         self._update(job_id, status="running", started_at=time.time())
 
         def progress(stage: str, value: int, message: str) -> None:
@@ -91,6 +118,13 @@ class JobManager:
                 error=str(exc),
                 finished_at=time.time(),
             )
+        finally:
+            if cleanup_audio and not settings.keep_uploads and audio_path:
+                try:
+                    if os.path.isfile(audio_path):
+                        os.remove(audio_path)
+                except OSError:
+                    logger.warning("failed to remove temporary upload: %s", audio_path)
 
     def _save_history(self, job_id: str) -> None:
         try:
@@ -147,6 +181,14 @@ class JobManager:
         path = os.path.join(HISTORY_DIR, f"{data['job_id']}.json")
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(data, handle, ensure_ascii=False, indent=2)
+
+    @staticmethod
+    def delete_history(job_id: str) -> bool:
+        path = os.path.join(HISTORY_DIR, f"{job_id}.json")
+        if not os.path.isfile(path):
+            return False
+        os.remove(path)
+        return True
 
     def get(self, job_id: str) -> dict | None:
         with self.lock:

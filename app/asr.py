@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import io
 import re
+import threading
 from dataclasses import dataclass
 
 import numpy as np
@@ -36,22 +37,32 @@ class Qwen3ASRClient:
         self.model = model or settings.asr_model
         self.timeout = timeout
         self._model_id: str | None = None
-        self._session = requests.Session()
+        self._model_lock = threading.Lock()
+        self._local = threading.local()
+
+    def _get_session(self) -> requests.Session:
+        session = getattr(self._local, "session", None)
+        if session is None:
+            session = requests.Session()
+            self._local.session = session
+        return session
 
     def _resolve_model(self) -> str:
         if self._model_id:
             return self._model_id
-        try:
-            resp = self._session.get(f"{self.base_url}/v1/models", timeout=10)
-            resp.raise_for_status()
-            data = resp.json().get("data") or []
-            if data and data[0].get("id"):
-                self._model_id = str(data[0]["id"])
+        with self._model_lock:
+            if self._model_id:
                 return self._model_id
-        except Exception:
-            pass
-        self._model_id = self.model
-        return self._model_id
+            try:
+                resp = self._get_session().get(f"{self.base_url}/v1/models", timeout=10)
+                resp.raise_for_status()
+                data = resp.json().get("data") or []
+                if data and data[0].get("id"):
+                    self._model_id = str(data[0]["id"])
+                    return self._model_id
+            except Exception:
+                return self.model
+        return self.model
 
     def transcribe_chunk(self, audio: np.ndarray, sr: int) -> str:
         pcm16 = (np.clip(audio, -1.0, 1.0) * 32767.0).astype(np.int16)
@@ -71,7 +82,7 @@ class Qwen3ASRClient:
             "max_tokens": 512,
             "stream": False,
         }
-        resp = self._session.post(
+        resp = self._get_session().post(
             f"{self.base_url}/v1/chat/completions", json=payload, timeout=self.timeout
         )
         resp.raise_for_status()

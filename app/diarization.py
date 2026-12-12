@@ -46,7 +46,9 @@ class SpeakerDiarizer:
         self.hop = hop
         self._pipeline = None
         self._pipeline_lock = threading.Lock()
+        self._embed_lock = threading.Lock()
         self._vad_model = None
+        self._vad_lock = threading.Lock()
 
     def _get_pipeline(self):
         if self._pipeline is None:
@@ -65,20 +67,101 @@ class SpeakerDiarizer:
 
     def _get_vad(self):
         if self._vad_model is None:
-            self._vad_model = load_silero_vad()
+            with self._vad_lock:
+                if self._vad_model is None:
+                    self._vad_model = load_silero_vad()
         return self._vad_model
 
-    def _vad_segments(self, audio: np.ndarray, sr: int) -> list[tuple[float, float]]:
+    def _run_vad(
+        self,
+        audio: np.ndarray,
+        sr: int,
+        threshold: float = 0.5,
+        min_speech_duration_ms: int = 250,
+        speech_pad_ms: int = 30,
+    ) -> list[dict]:
         if sr != 16000:
             raise ValueError("Silero VAD expects 16 kHz audio")
-        timestamps = get_speech_timestamps(
-            torch.from_numpy(audio.astype(np.float32)),
-            self._get_vad(),
-            threshold=0.5,
-            sampling_rate=sr,
-            min_speech_duration_ms=250,
+        if audio.size == 0:
+            return []
+        vad = self._get_vad()
+        with self._vad_lock:
+            if hasattr(vad, "reset_states"):
+                vad.reset_states()
+            return get_speech_timestamps(
+                torch.from_numpy(audio.astype(np.float32)),
+                vad,
+                threshold=threshold,
+                sampling_rate=sr,
+                min_speech_duration_ms=min_speech_duration_ms,
+                speech_pad_ms=speech_pad_ms,
+                return_seconds=True,
+            )
+
+    def speech_stats(
+        self,
+        audio: np.ndarray,
+        sr: int,
+        threshold: float = 0.5,
+        min_speech_duration_ms: int = 100,
+    ) -> tuple[float, float]:
+        """Thread-safe Silero VAD speech stats: (speech_ratio, speech_seconds)."""
+        if audio.size == 0:
+            return 0.0, 0.0
+        timestamps = self._run_vad(
+            audio,
+            sr,
+            threshold=threshold,
+            min_speech_duration_ms=min_speech_duration_ms,
             speech_pad_ms=30,
-            return_seconds=True,
+        )
+        speech_seconds = sum(max(0.0, float(seg["end"]) - float(seg["start"])) for seg in timestamps)
+        duration = len(audio) / sr
+        return speech_seconds / max(1e-6, duration), speech_seconds
+
+    def find_silence_split(
+        self,
+        audio: np.ndarray,
+        sr: int,
+        search_start_s: float,
+        search_end_s: float,
+    ) -> float:
+        """Find the best silence midpoint inside [search_start_s, search_end_s]."""
+        start_idx = max(0, int(search_start_s * sr))
+        end_idx = min(len(audio), int(search_end_s * sr))
+        if end_idx - start_idx < int(1.0 * sr):
+            return search_end_s
+        window = audio[start_idx:end_idx]
+        window_dur = len(window) / sr
+        try:
+            timestamps = self._run_vad(
+                window, sr, threshold=0.5, min_speech_duration_ms=150, speech_pad_ms=20
+            )
+        except Exception:
+            return search_end_s
+        if not timestamps:
+            return (search_start_s + search_end_s) * 0.5
+        gaps: list[tuple[float, float]] = []
+        prev_end = 0.0
+        for seg in timestamps:
+            seg_start = float(seg["start"])
+            seg_end = float(seg["end"])
+            if seg_start > prev_end:
+                gaps.append((seg_start - prev_end, (prev_end + seg_start) * 0.5))
+            prev_end = max(prev_end, seg_end)
+        if window_dur > prev_end:
+            gaps.append((window_dur - prev_end, (prev_end + window_dur) * 0.5))
+        if not gaps:
+            return search_end_s
+        # Pick the longest silence gap >= 0.25s (preferring later gaps slightly on ties).
+        best_gap, best_mid = max(gaps, key=lambda g: (g[0], g[1]))
+        if best_gap < 0.25:
+            return search_end_s
+        return search_start_s + best_mid
+
+    def _vad_segments(self, audio: np.ndarray, sr: int) -> list[tuple[float, float]]:
+        timestamps = self._run_vad(
+            audio, sr, threshold=0.5, min_speech_duration_ms=250, speech_pad_ms=30
         )
         return [(float(seg["start"]), float(seg["end"])) for seg in timestamps]
 
@@ -106,7 +189,8 @@ class SpeakerDiarizer:
         """Return normalized CAM++ embeddings for a list of mono waveforms."""
         if not wavs:
             return np.zeros((0, 192), dtype=np.float64)
-        result = self._get_pipeline()(wavs, output_emb=True)
+        with self._embed_lock:
+            result = self._get_pipeline()(wavs, output_emb=True)
         X = np.asarray(result["embs"], dtype=np.float64)
         X = X / np.clip(np.linalg.norm(X, axis=1, keepdims=True), 1e-9, None)
         return X
@@ -142,9 +226,7 @@ class SpeakerDiarizer:
         if not windows:
             return [SpeakerSegment(0.0, len(audio) / sr, "SPEAKER_00")]
 
-        result = self._get_pipeline()(windows, output_emb=True)
-        X = np.asarray(result["embs"], dtype=np.float64)
-        X = X / np.clip(np.linalg.norm(X, axis=1, keepdims=True), 1e-9, None)
+        X = self.embed(windows)
 
         if num_speakers is None or num_speakers < 1:
             k = self._estimate_speakers(X)

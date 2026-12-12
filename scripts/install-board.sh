@@ -20,6 +20,10 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt \
   -i https://pypi.tuna.tsinghua.edu.cn/simple --timeout 60
 
+if [ ! -f models/campplus/campplus_cn_common.bin ]; then
+  bash scripts/fetch-models.sh
+fi
+
 mkdir -p certs
 PUBLIC_IP="${AX_PUBLIC_IP:-$(hostname -I | awk '{print $1}')}"
 if [ ! -f certs/cert.pem ] || [ ! -f certs/key.pem ]; then

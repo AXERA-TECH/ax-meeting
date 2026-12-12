@@ -663,3 +663,5 @@ body.summary-page { display: block; overflow: auto; }
 .history-item .info b { display: block; font-size: 12px; }
 .history-item .info small { display: block; margin-top: 2px; color: var(--muted); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .history-item button { padding: 5px 9px; font-size: 10.5px; }
+.history-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+.danger-ghost:hover { border-color: rgba(255,135,133,.5); color: var(--danger); }

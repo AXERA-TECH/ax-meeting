@@ -147,7 +147,7 @@ AX_PUBLIC_IP=<BOARD_IP> bash scripts/run-https.sh
 #### 上传音频
 
 1. 打开 `http://<BOARD_IP>:8095/`
-2. 选择 WAV / FLAC / OGG / MP3（最大 200MB），说话人数量可选「自动」或 2–5 人
+2. 选择 WAV / FLAC / OGG / MP3 / M4A / AAC / WEBM（最大 200MB，M4A/AAC/WEBM 通过 ffmpeg 解码），说话人数量可选「自动」或 2–5 人
 3. 点「开始分析」
 4. 完成后点「查看纪要」
 5. 「导出」下载纯文本，「导出 SRT」下载字幕，「导出完整 Markdown」下载纪要 + 转写
@@ -172,9 +172,10 @@ AX_PUBLIC_IP=<BOARD_IP> bash scripts/run-https.sh
 | GET | `/api/meetings/{job_id}/subtitles` | 下载 SRT 字幕 |
 | GET | `/api/history` | 历史会议列表 |
 | GET | `/api/history/{job_id}` | 历史会议详情 |
+| DELETE | `/api/history/{job_id}` | 删除历史会议 |
 | GET | `/api/history/{job_id}/subtitles` | 历史 SRT 字幕 |
 | GET | `/api/device` | 设备状态（代理 tempmon） |
-| GET | `/api/health` | 检查 ASR / LLM 服务 |
+| GET | `/api/health` | 检查 MOSS / ASR / LLM 服务 |
 | WS | `/ws/meeting` | 实时会议：PCM16 上行，字幕/纪要下行 |
 
 ```bash
@@ -265,7 +266,6 @@ ax-meeting/
 
 ## 当前限制
 
-- ASR 使用固定长度分块，块边界可能切断词语；后续改为 VAD 分段
-- MOSS 长音频切片无 overlap，极端情况可能切词
+- 实时 ASR 使用固定长度分块，块边界可能切断词语；后续可改为 VAD 分段
 - 自动说话人数量基于谱聚类；3 人以上/相似音色建议手动指定
 - 纪要暂未做 JSON 结构化解析和 DOCX/PDF 导出

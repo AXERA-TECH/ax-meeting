@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import re
+import threading
 from typing import Iterable
 
 import requests
@@ -19,7 +19,9 @@ def format_transcript(transcript: Iterable[dict]) -> str:
         text = (turn.get("text") or "").strip()
         if not text:
             continue
-        lines.append(f"[{_timestamp(turn['start'])}] {turn['speaker']}: {text}")
+        speaker = turn.get("speaker") or "ASR"
+        start = float(turn.get("start") or 0.0)
+        lines.append(f"[{_timestamp(start)}] {speaker}: {text}")
     return "\n".join(lines)
 
 
@@ -30,6 +32,14 @@ def _split_text(text: str, max_chars: int) -> list[str]:
     current: list[str] = []
     length = 0
     for line in text.splitlines(keepends=True):
+        if len(line) > max_chars:
+            if current:
+                chunks.append("".join(current))
+                current = []
+                length = 0
+            for i in range(0, len(line), max_chars):
+                chunks.append(line[i : i + max_chars])
+            continue
         if length + len(line) > max_chars and current:
             chunks.append("".join(current))
             current = []
@@ -50,22 +60,32 @@ class QwenLLMClient:
         self.model = model or settings.llm_model
         self.timeout = timeout
         self._model_id: str | None = None
-        self._session = requests.Session()
+        self._model_lock = threading.Lock()
+        self._local = threading.local()
+
+    def _get_session(self) -> requests.Session:
+        session = getattr(self._local, "session", None)
+        if session is None:
+            session = requests.Session()
+            self._local.session = session
+        return session
 
     def _resolve_model(self) -> str:
         if self._model_id:
             return self._model_id
-        try:
-            resp = self._session.get(f"{self.base_url}/v1/models", timeout=10)
-            resp.raise_for_status()
-            data = resp.json().get("data") or []
-            if data and data[0].get("id"):
-                self._model_id = str(data[0]["id"])
+        with self._model_lock:
+            if self._model_id:
                 return self._model_id
-        except Exception:
-            pass
-        self._model_id = self.model
-        return self._model_id
+            try:
+                resp = self._get_session().get(f"{self.base_url}/v1/models", timeout=10)
+                resp.raise_for_status()
+                data = resp.json().get("data") or []
+                if data and data[0].get("id"):
+                    self._model_id = str(data[0]["id"])
+                    return self._model_id
+            except Exception:
+                return self.model
+        return self.model
 
     def _chat(self, prompt: str, max_tokens: int = 1024) -> str:
         payload = {
@@ -79,7 +99,7 @@ class QwenLLMClient:
             "max_tokens": max_tokens,
             "stream": False,
         }
-        resp = self._session.post(
+        resp = self._get_session().post(
             f"{self.base_url}/v1/chat/completions", json=payload, timeout=self.timeout
         )
         resp.raise_for_status()
@@ -98,21 +118,37 @@ class QwenLLMClient:
             f"{transcript_text}"
         )
 
+    @staticmethod
+    def _merge_prompt(combined: str) -> str:
+        return (
+            "下面是同一场会议分段生成的纪要，请合并成一份最终纪要，"
+            "保留所有行动项和待确认问题，去重，不要编造：\n\n"
+            f"{combined}"
+        )
+
+    def _reduce_summaries(self, partials: list[str], max_chars: int) -> str:
+        combined = "\n\n".join(partials)
+        # Guard against overflowing context on very long (2-3h) meetings.
+        rounds = 0
+        while len(combined) > max_chars and rounds < 3:
+            sub_chunks = _split_text(combined, max_chars)
+            if len(sub_chunks) <= 1:
+                combined = combined[:max_chars]
+                break
+            partials = [self._chat(self._merge_prompt(c), max_tokens=1536) for c in sub_chunks]
+            combined = "\n\n".join(partials)
+            rounds += 1
+        return self._chat(self._merge_prompt(combined), max_tokens=2048)
+
     def summarize(self, transcript: Iterable[dict], max_chars: int = 12000) -> str:
         transcript_text = format_transcript(transcript)
         if not transcript_text.strip():
             return "没有可总结的转写内容。"
         try:
             if len(transcript_text) <= max_chars:
-                return self._chat(self._prompt(transcript_text))
+                return self._chat(self._prompt(transcript_text), max_tokens=1536)
             chunks = _split_text(transcript_text, max_chars)
-            partial = [self._chat(self._prompt(chunk)) for chunk in chunks]
-            combined = "\n\n".join(partial)
-            final_prompt = (
-                "下面是同一场会议分段生成的纪要，请合并成一份最终纪要，"
-                "保留所有行动项和待确认问题，去重，不要编造：\n\n"
-                f"{combined}"
-            )
-            return self._chat(final_prompt)
+            partial = [self._chat(self._prompt(chunk), max_tokens=1024) for chunk in chunks]
+            return self._reduce_summaries(partial, max_chars)
         except Exception as exc:
             return f"纪要生成失败：{exc}"

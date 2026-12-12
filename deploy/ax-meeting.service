@@ -1,6 +1,7 @@
 [Unit]
 Description=AX Meeting (HTTP, upload + API)
-After=network.target
+After=network.target moss-td.service
+Wants=moss-td.service
 
 [Service]
 Type=simple
