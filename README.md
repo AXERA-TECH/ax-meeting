@@ -1,5 +1,9 @@
 # AX Meeting
 
+[![CI](https://github.com/AXERA-TECH/ax-meeting/actions/workflows/ci.yml/badge.svg)](https://github.com/AXERA-TECH/ax-meeting/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/AXERA-TECH/ax-meeting)](https://github.com/AXERA-TECH/ax-meeting/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 > 跑在 AX8860 板端的 AI 会议纪要：实时字幕 + 说话人分离 + 会议纪要 + SRT 字幕导出，
 > 全部服务都在板子上，不依赖云服务。
 
@@ -88,11 +92,23 @@ AX8860 板端
 
 ### 板端一键安装（推荐）
 
+从仓库克隆安装：
+
 ```bash
-git clone <this-repo> ax-meeting
+git clone https://github.com/AXERA-TECH/ax-meeting.git
 cd ax-meeting
 bash scripts/install-board.sh
 ```
+
+或从 [GitHub Releases](https://github.com/AXERA-TECH/ax-meeting/releases) 下载发布包后解压安装：
+
+```bash
+tar -xzf ax-meeting-<version>.tar.gz
+cd ax-meeting-<version>
+bash scripts/install-board.sh
+```
+
+> 默认通过国内镜像安装 Python 依赖；海外或自定义源可通过 `PIP_INDEX_URL=https://pypi.org/simple bash scripts/install-board.sh` 覆盖。
 
 脚本会自动：
 
@@ -200,6 +216,7 @@ curl -O http://<BOARD_IP>:8095/api/meetings/<job_id>/subtitles
 | `AX_SUMMARY_INTERVAL` | `60` | 实时滚动摘要间隔（秒） |
 | `AX_LIVE_CHUNK_SECONDS` | `2` | 实时 ASR 分块秒数 |
 | `AX_MAX_UPLOAD_MB` | `200` | 上传大小限制 |
+| `AX_SKIP_WARMUP` | `0` | 设为 `1` 可跳过启动时后台预热 CAM++/VAD（适合开发/CI） |
 
 完整配置和开发记录见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 

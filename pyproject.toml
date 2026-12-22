@@ -1,7 +1,9 @@
 [project]
 name = "ax-meeting"
 version = "0.1.0"
-description = "On-device AI meeting assistant: Qwen3-ASR + CPU speaker diarization + Qwen3.5-4B summary"
+description = "On-device AI meeting assistant for AX8860: live subtitles, MOSS speaker diarization, meeting minutes, and SRT export"
+readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = [
   "fastapi>=0.115",
@@ -23,6 +25,17 @@ dependencies = [
   "oss2",
   "torchaudio",
 ]
+
+[project.optional-dependencies]
+dev = [
+  "httpx>=0.27",
+  "pytest>=8.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/AXERA-TECH/ax-meeting"
+Repository = "https://github.com/AXERA-TECH/ax-meeting"
+Issues = "https://github.com/AXERA-TECH/ax-meeting/issues"
 
 [tool.setuptools]
 packages = ["app"]
