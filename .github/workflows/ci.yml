@@ -114,7 +114,7 @@ jobs:
           PY
 
       - name: Run unit tests
-        run: pytest tests/test_unit.py -v
+        run: python -m pytest tests/test_unit.py -v
 
       - name: Smoke-test live FastAPI HTTP and WebSocket server
         run: |
