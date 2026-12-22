@@ -19,6 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import __version__
 from .audio import probe_audio_duration
 from .config import settings
 from .jobs import HISTORY_DIR, JobManager
@@ -33,15 +34,16 @@ manager = JobManager()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    manager.warmup()
+    if not settings.skip_warmup:
+        manager.warmup()
     yield
 
 
-app = FastAPI(title="AX Meeting", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="AX Meeting", version=__version__, lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -86,7 +88,7 @@ async def create_meeting(file: UploadFile = File(...), num_speakers: int = Form(
             os.remove(path)
         raise HTTPException(400, f"无法读取音频：{exc}") from exc
 
-    n = None if num_speakers <= 0 else num_speakers
+    n = None if num_speakers <= 0 else min(num_speakers, 20)
     jid = manager.create(path, n, filename, cleanup_audio=True)
     logger.info("meeting job %s created: %s (%.2fs, speakers=%s)", jid, filename, duration, n)
     return {
@@ -107,7 +109,7 @@ async def create_meeting_from_sample(sample: str = Form(...), num_speakers: int 
     if not os.path.isfile(src):
         raise HTTPException(404, "sample not found")
     duration = probe_audio_duration(src)
-    n = None if num_speakers <= 0 else num_speakers
+    n = None if num_speakers <= 0 else min(num_speakers, 20)
     jid = manager.create(src, n, sample, cleanup_audio=False)
     logger.info("meeting sample job %s created: %s (%.2fs, speakers=%s)", jid, sample, duration, n)
     return {"job_id": jid, "filename": sample, "duration": round(duration, 2), "num_speakers": n}
@@ -268,6 +270,7 @@ def health():
 @app.get("/api/config")
 def config():
     return {
+        "version": __version__,
         "asr_model": settings.asr_model,
         "llm_model": settings.llm_model,
         "use_moss": settings.use_moss,
@@ -275,6 +278,26 @@ def config():
         "max_upload_mb": settings.max_upload_mb,
         "sample_rate": settings.sample_rate,
     }
+
+
+def _parse_ws_sample_rate(raw) -> int:
+    try:
+        sr = int(raw)
+    except (TypeError, ValueError):
+        return 16000
+    if 8000 <= sr <= 192000:
+        return sr
+    return 16000
+
+
+def _parse_ws_num_speakers(raw) -> int | None:
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        return None
+    if n <= 0:
+        return None
+    return min(n, 20)
 
 
 @app.websocket("/ws/meeting")
@@ -294,15 +317,20 @@ async def meeting_stream(websocket: WebSocket):
                 except json.JSONDecodeError:
                     continue
                 if control.get("type") == "start":
+                    if session is not None:
+                        session.closed = True
+                        for task in (session._moss_task, session._summary_task):
+                            if task and not task.done():
+                                task.cancel()
                     session = LiveSession(
                         asr=manager.pipeline.asr,
                         diarizer=manager.pipeline.diarizer,
                         llm=manager.pipeline.llm,
                         send=websocket.send_json,
-                        num_speakers=control.get("num_speakers") or None,
+                        num_speakers=_parse_ws_num_speakers(control.get("num_speakers")),
                         chunk_seconds=settings.live_chunk_seconds,
                         diarize_interval=settings.live_diarize_interval,
-                        sample_rate=int(control.get("sample_rate") or 16000),
+                        sample_rate=_parse_ws_sample_rate(control.get("sample_rate")),
                         moss=manager.pipeline.moss,
                     )
                     await websocket.send_json({"type": "ready"})

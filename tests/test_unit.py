@@ -262,6 +262,70 @@ class TestAudioAndApi(unittest.TestCase):
             self.assertEqual(del_resp.status_code, 200)
             self.assertEqual(client.get(f"/api/history/{hid}").status_code, 404)
 
+            # /api/config exposes version matching VERSION file.
+            cfg_resp = client.get("/api/config")
+            self.assertEqual(cfg_resp.status_code, 200)
+            self.assertEqual(cfg_resp.json()["version"], main_mod.__version__)
+
+            # Unsupported upload extension returns 400.
+            bad_upload = client.post(
+                "/api/meetings",
+                files={"file": ("notes.txt", b"not audio", "text/plain")},
+                data={"num_speakers": "2"},
+            )
+            self.assertEqual(bad_upload.status_code, 400)
+
+    def test_ws_control_param_validation_and_duplicate_start(self):
+        import app.main as main_mod
+
+        self.assertEqual(main_mod._parse_ws_sample_rate(16000), 16000)
+        self.assertEqual(main_mod._parse_ws_sample_rate(48000), 48000)
+        self.assertEqual(main_mod._parse_ws_sample_rate(0), 16000)
+        self.assertEqual(main_mod._parse_ws_sample_rate(-1), 16000)
+        self.assertEqual(main_mod._parse_ws_sample_rate(9999999), 16000)
+        self.assertEqual(main_mod._parse_ws_sample_rate("bad"), 16000)
+
+        self.assertIsNone(main_mod._parse_ws_num_speakers(None))
+        self.assertIsNone(main_mod._parse_ws_num_speakers(0))
+        self.assertIsNone(main_mod._parse_ws_num_speakers("bad"))
+        self.assertEqual(main_mod._parse_ws_num_speakers(3), 3)
+        self.assertEqual(main_mod._parse_ws_num_speakers(99), 20)
+
+        with patch.object(main_mod.manager, "warmup"), \
+             patch.object(main_mod.manager.pipeline.llm, "summarize", return_value="没有可总结的转写内容。"), \
+             patch.object(main_mod.manager, "save_live_history", return_value=None):
+            client = TestClient(main_mod.app)
+            with client.websocket_connect("/ws/meeting") as ws:
+                ws.send_json({"type": "start", "sample_rate": "bad", "num_speakers": 0})
+                self.assertEqual(ws.receive_json(), {"type": "ready"})
+                # Duplicate start should cleanly replace session without error.
+                ws.send_json({"type": "start", "sample_rate": 16000, "num_speakers": 2})
+                self.assertEqual(ws.receive_json(), {"type": "ready"})
+                ws.send_json({"type": "stop"})
+                ev1 = ws.receive_json()
+                ev2 = ws.receive_json()
+                self.assertEqual(ev1["type"], "summary")
+                self.assertEqual(ev2["type"], "done")
+
+    def test_campplus_fallback_when_weights_missing(self):
+        from app.diarization import SpeakerDiarizer
+
+        diar = SpeakerDiarizer()
+        captured = {}
+
+        def fake_pipeline(task, model):
+            captured["task"] = task
+            captured["model"] = model
+            return MagicMock()
+
+        fake_ms = MagicMock()
+        fake_ms.pipeline = fake_pipeline
+        with patch.dict("sys.modules", {"modelscope": MagicMock(), "modelscope.pipelines": fake_ms}), \
+             patch("app.diarization.os.path.isfile", side_effect=lambda p: p.endswith("configuration.json")):
+            diar._get_pipeline()
+        # configuration.json alone without campplus_cn_common.bin must fall back to ModelScope ID.
+        self.assertEqual(captured["model"], "iic/speech_campplus_sv_zh-cn_16k-common")
+
     def test_job_cleanup_temp_upload(self):
         sr = 16000
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:

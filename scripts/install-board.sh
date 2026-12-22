@@ -6,19 +6,28 @@
 #
 # Optional:
 #   AX_PUBLIC_IP=<BOARD_IP> bash scripts/install-board.sh
+#   PIP_INDEX_URL=https://pypi.org/simple bash scripts/install-board.sh
+#   TORCH_VERSION=2.9.1 bash scripts/install-board.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+TORCH_VERSION="${TORCH_VERSION:-2.9.1}"
+PIP_INDEX_URL="${PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}"
+PIP_INDEX_ARGS=()
+if [ -n "$PIP_INDEX_URL" ]; then
+  PIP_INDEX_ARGS=(-i "$PIP_INDEX_URL")
+fi
+
 python3 -m venv .venv
-.venv/bin/pip install -U pip
+.venv/bin/pip install -U pip "${PIP_INDEX_ARGS[@]}" --timeout 60
 
 # CPU-only torch for the board (the default PyPI wheel pulls CUDA packages).
-.venv/bin/pip install --no-deps torch==2.9.1+cpu torchaudio==2.9.1 \
+.venv/bin/pip install --no-deps "torch==${TORCH_VERSION}+cpu" "torchaudio==${TORCH_VERSION}" \
   --index-url https://download.pytorch.org/whl/cpu --timeout 60
 .venv/bin/pip install sympy networkx jinja2 fsspec filelock typing-extensions \
-  -i https://pypi.tuna.tsinghua.edu.cn/simple --timeout 60
+  "${PIP_INDEX_ARGS[@]}" --timeout 60
 .venv/bin/pip install -r requirements.txt \
-  -i https://pypi.tuna.tsinghua.edu.cn/simple --timeout 60
+  "${PIP_INDEX_ARGS[@]}" --timeout 60
 
 if [ ! -f models/campplus/campplus_cn_common.bin ]; then
   bash scripts/fetch-models.sh

@@ -36,6 +36,7 @@ class Settings:
     max_upload_mb: int = int(os.getenv("AX_MAX_UPLOAD_MB", "200"))
     max_jobs_in_memory: int = int(os.getenv("AX_MAX_JOBS_IN_MEMORY", "100"))
     keep_uploads: bool = os.getenv("AX_KEEP_UPLOADS", "0").lower() in ("1", "true", "yes")
+    skip_warmup: bool = os.getenv("AX_SKIP_WARMUP", "0").lower() in ("1", "true", "yes")
     data_dir: str = os.getenv("AX_MEETING_DATA_DIR", os.path.join(_PROJECT_ROOT, "data"))
 
 

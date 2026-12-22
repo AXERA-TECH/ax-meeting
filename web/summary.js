@@ -69,7 +69,7 @@ async function poll() {
     return;
   }
   try {
-    const r = await fetch(`/api/meetings/${jobId}`, { cache: "no-store" });
+    const r = await fetch(`/api/meetings/${encodeURIComponent(jobId)}`, { cache: "no-store" });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const job = await r.json();
     if (job.status === "done") {

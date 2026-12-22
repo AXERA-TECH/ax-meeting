@@ -309,11 +309,16 @@ function srtTimestamp(seconds) {
 }
 
 function buildSrt(transcript) {
-  return (transcript || []).map((t, i) => {
-    const end = t.end != null && t.end > t.start ? t.end : (t.start || 0) + 3;
+  const blocks = [];
+  for (const t of transcript || []) {
+    const text = String((t && t.text) || "").trim();
+    if (!text) continue;
+    const start = Number(t.start) || 0;
+    const end = t.end != null && Number(t.end) > start ? Number(t.end) : start + 3;
     const speaker = t.speaker ? `${t.speaker}: ` : "";
-    return `${i + 1}\n${srtTimestamp(t.start)} --> ${srtTimestamp(end)}\n${speaker}${t.text}\n`;
-  }).join("\n");
+    blocks.push(`${blocks.length + 1}\n${srtTimestamp(start)} --> ${srtTimestamp(end)}\n${speaker}${text}\n`);
+  }
+  return blocks.join("\n");
 }
 
 function downloadText(filename, content, mime) {
@@ -537,7 +542,7 @@ async function loadHistory() {
 
 async function loadHistoryItem(id) {
   try {
-    const r = await fetch(`/api/history/${id}`, { cache: "no-store" });
+    const r = await fetch(`/api/history/${encodeURIComponent(id)}`, { cache: "no-store" });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const d = await r.json();
     lastResult = {
@@ -570,7 +575,7 @@ async function loadHistoryItem(id) {
 async function deleteHistoryItem(id, label) {
   if (!confirm(`确定删除历史记录「${label}」吗？`)) return;
   try {
-    const r = await fetch(`/api/history/${id}`, { method: "DELETE" });
+    const r = await fetch(`/api/history/${encodeURIComponent(id)}`, { method: "DELETE" });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     toast("已删除历史记录");
     loadHistory();
@@ -1175,8 +1180,11 @@ function stopLive() {
   stopLiveBtn.disabled = true;
   if (liveWs && liveWs.readyState === WebSocket.OPEN) {
     liveWs.send(JSON.stringify({ type: "stop" }));
+    stopLiveCapture();
+  } else {
+    cleanupLive();
+    setLiveStatus("连接已断开", false);
   }
-  stopLiveCapture();
 }
 
 startLiveBtn.addEventListener("click", startLive);

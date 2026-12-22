@@ -55,11 +55,15 @@ class SpeakerDiarizer:
             with self._pipeline_lock:
                 if self._pipeline is None:
                     from modelscope.pipelines import pipeline
-                    # Prefer the vendored model; fall back to ModelScope only
-                    # when the local directory is missing (e.g. fresh clone).
+                    # Prefer the vendored model; fall back to ModelScope when
+                    # weights are absent (e.g. fresh clone before fetch-models.sh).
+                    has_local_campplus = (
+                        os.path.isfile(os.path.join(_CAMPPLUS_DIR, "configuration.json"))
+                        and os.path.isfile(os.path.join(_CAMPPLUS_DIR, "campplus_cn_common.bin"))
+                    )
                     model = (
                         _CAMPPLUS_DIR
-                        if os.path.isfile(os.path.join(_CAMPPLUS_DIR, "configuration.json"))
+                        if has_local_campplus
                         else "iic/speech_campplus_sv_zh-cn_16k-common"
                     )
                     self._pipeline = pipeline("speaker-verification", model)
